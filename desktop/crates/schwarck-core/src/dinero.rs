@@ -471,6 +471,199 @@ fn recurring_key(e: &Expense) -> String {
     plain(base.trim())
 }
 
+/// Frecuencia explícita de gastos recurrentes (suscripciones, mantenimiento, hosting…).
+pub const EXPENSE_RECURRENCE: [(&str, &str); 5] = [
+    ("", "Único"),
+    ("weekly", "Semanal"),
+    ("monthly", "Mensual"),
+    ("quarterly", "Trimestral"),
+    ("yearly", "Anual"),
+];
+
+pub const EXPENSE_RECURRENCE_LABELS: [&str; 5] = ["Único", "Semanal", "Mensual", "Trimestral", "Anual"];
+
+pub fn recurrence_from_label(label: &str) -> &'static str {
+    match label.trim() {
+        "Semanal" | "weekly" => "weekly",
+        "Mensual" | "monthly" => "monthly",
+        "Trimestral" | "quarterly" => "quarterly",
+        "Anual" | "yearly" => "yearly",
+        _ => "",
+    }
+}
+
+pub fn recurrence_label(key: &str) -> &'static str {
+    EXPENSE_RECURRENCE.iter().find(|(k, _)| *k == key).map_or("Único", |(_, l)| l)
+}
+
+/// Última instancia deduplicada de cada gasto marcado como recurrente (`recurrence != ""`).
+pub fn recurring_expenses<'a>(expenses: &'a [Expense]) -> Vec<&'a Expense> {
+    let mut sorted: Vec<&Expense> = expenses.iter().filter(|e| !e.recurrence.trim().is_empty()).collect();
+    sorted.sort_by(|a, b| b.date.cmp(&a.date));
+    let mut seen: Vec<String> = Vec::new();
+    let mut out: Vec<&Expense> = Vec::new();
+    for e in sorted {
+        let k = recurring_key(e);
+        if !k.is_empty() && seen.iter().any(|x| x == &k) {
+            continue;
+        }
+        if !k.is_empty() {
+            seen.push(k);
+        }
+        out.push(e);
+    }
+    out
+}
+
+/// Compromiso mensual estimado (en moneda base) de todos los gastos recurrentes activos.
+pub fn monthly_recurring_total(expenses: &[Expense]) -> f64 {
+    let mut sum = 0.0;
+    for e in recurring_expenses(expenses) {
+        let base = expense_base(e).unwrap_or(0.0);
+        sum += match e.recurrence.as_str() {
+            "weekly" => base * 4.333,
+            "quarterly" => base / 3.0,
+            "yearly" => base / 12.0,
+            _ => base,
+        };
+    }
+    round2(sum)
+}
+
+/// Enlace directo de Dinero con Ventas (facturas, cotizaciones, propuestas y gastos recurrentes).
+#[derive(Debug, Default)]
+pub struct SalesLinkage<'a> {
+    pub incoming_invoices: Vec<&'a DocRecord>,
+    pub incoming_sum: f64,
+    pub overdue_invoices: Vec<&'a DocRecord>,
+    pub overdue_sum: f64,
+    pub accepted_docs: Vec<&'a DocRecord>,
+    pub accepted_sum: f64,
+    pub pending_docs: Vec<&'a DocRecord>,
+    pub pending_sum: f64,
+    pub recurring_monthly: f64,
+    pub recurring_count: usize,
+}
+
+impl SalesLinkage<'_> {
+    pub fn projected_net(&self, collected_month: f64, spent_month: f64) -> f64 {
+        round2(collected_month + self.incoming_sum + self.overdue_sum - spent_month - self.recurring_monthly)
+    }
+}
+
+pub fn sales_linkage<'a>(docs: &'a [DocRecord], expenses: &[Expense], today: &str) -> SalesLinkage<'a> {
+    let mut out = SalesLinkage::default();
+    let rec = receivable(docs);
+    for d in rec.open {
+        let due = in_base(d, d.totals().due).unwrap_or(0.0);
+        let due_date = d.due_date.as_deref().unwrap_or("");
+        if !due_date.is_empty() && due_date < today {
+            out.overdue_sum += due;
+            out.overdue_invoices.push(d);
+        } else {
+            out.incoming_sum += due;
+            out.incoming_invoices.push(d);
+        }
+    }
+    for d in docs {
+        if !matches!(d.doc_type.as_str(), "quote" | "proposal") {
+            continue;
+        }
+        let val = in_base(d, d.totals().total).unwrap_or(0.0);
+        match d.status.as_str() {
+            "accepted" | "signed" => {
+                out.accepted_sum += val;
+                out.accepted_docs.push(d);
+            }
+            "sent" | "viewed" => {
+                out.pending_sum += val;
+                out.pending_docs.push(d);
+            }
+            _ => {}
+        }
+    }
+    out.incoming_sum = round2(out.incoming_sum);
+    out.overdue_sum = round2(out.overdue_sum);
+    out.accepted_sum = round2(out.accepted_sum);
+    out.pending_sum = round2(out.pending_sum);
+    let recs = recurring_expenses(expenses);
+    out.recurring_count = recs.len();
+    out.recurring_monthly = monthly_recurring_total(expenses);
+    out
+}
+
+/// Genera el texto ejecutivo «Estado de negocio» listo para copiar, enviar por WhatsApp o exportar.
+pub fn business_brief_text(
+    docs: &[DocRecord],
+    expenses: &[Expense],
+    customers: &[crate::models::Customer],
+    today: &str,
+    bcv_rate: f64,
+    studio_name: &str,
+) -> String {
+    use crate::models::money;
+    let usd = |v: f64| money(round2(v), BASE_CURRENCY);
+    fn who_of<'a>(d: &'a DocRecord, customers: &'a [crate::models::Customer]) -> &'a str {
+        d.customer
+            .as_ref()
+            .map(|c| c.name.trim())
+            .filter(|s| !s.is_empty())
+            .or_else(|| customers.iter().find(|c| c.id == d.customer_id).map(|c| c.name.trim()).filter(|s| !s.is_empty()))
+            .unwrap_or("Sin cliente")
+    }
+    let name = if studio_name.trim().is_empty() { "Schwarck" } else { studio_name.trim() };
+    let month_key = today.get(..7).unwrap_or(today);
+    let month_lbl = month_text(month_key);
+    let month_r = period_range("month", today).range;
+    let col = collected(docs, &month_r);
+    let sp = spent(expenses, &month_r);
+    let net = round2(col.sum - sp.sum);
+    let link = sales_linkage(docs, expenses, today);
+    let proj = link.projected_net(col.sum, sp.sum);
+    let bcv_line = if bcv_rate > 0.0 {
+        format!("Referencia BCV: 1 USD = {} Bs (neto del mes ≈ {})", money(round2(bcv_rate), "VES").trim_start_matches("Bs ").trim_start_matches("Bs."), money(round2(net * bcv_rate), "VES"))
+    } else {
+        String::new()
+    };
+    let mut lines = vec![
+        format!("ESTADO DE NEGOCIO — {name}"),
+        format!("Periodo: {month_lbl} (corte {today})"),
+        String::new(),
+        "1. RESULTADO DEL MES".into(),
+        format!("• Cobrado: {}", usd(col.sum)),
+        format!("• Gastado: {}", usd(sp.sum)),
+        format!("• Beneficio neto: {}", usd(net)),
+        String::new(),
+        "2. INGRESOS EN CAMINO (ENLACE CON VENTAS)".into(),
+        format!("• Facturas al día por cobrar ({}): {}", link.incoming_invoices.len(), usd(link.incoming_sum)),
+        format!("• Facturas vencidas / en reposición ({}): {}", link.overdue_invoices.len(), usd(link.overdue_sum)),
+        format!("• Cotizaciones/propuestas aceptadas por facturar ({}): {}", link.accepted_docs.len(), usd(link.accepted_sum)),
+        format!("• Propuestas y cotizaciones enviadas ({}): {}", link.pending_docs.len(), usd(link.pending_sum)),
+        String::new(),
+        "3. COMPROMISOS Y PROYECCIÓN".into(),
+        format!("• Gastos recurrentes mensuales ({}): {}/mes", link.recurring_count, usd(link.recurring_monthly)),
+        format!("• Flujo neto proyectado: {}", usd(proj)),
+    ];
+    if !bcv_line.is_empty() {
+        lines.push(bcv_line);
+    }
+    if !link.overdue_invoices.is_empty() {
+        lines.push(String::new());
+        lines.push("Atención prioritaria (vencidas):".into());
+        for d in link.overdue_invoices.iter().take(5) {
+            lines.push(format!("• {} · {} · {}", d.number, who_of(d, customers), usd(d.totals().due)));
+        }
+    }
+    if !link.accepted_docs.is_empty() {
+        lines.push(String::new());
+        lines.push("Listas para facturar:".into());
+        for d in link.accepted_docs.iter().take(5) {
+            lines.push(format!("• {} · {} · {}", d.number, who_of(d, customers), usd(d.totals().total)));
+        }
+    }
+    lines.join("\n")
+}
+
 /// «Se repiten cada mes»: los gastos que estuvieron en cada uno de los dos meses anteriores y
 /// todavía no están en el mes de `today` (alquiler, hosting, suscripciones…). De cada uno, el del
 /// mes pasado; primero el que se pagó antes en el mes.

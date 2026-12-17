@@ -34,6 +34,255 @@ pub const TASK_ORDER: [&str; 5] = ["request", "todo", "doing", "review", "done"]
 /// `PRIORITY`.
 pub const PRIORITY: [(&str, &str); 3] = [("low", "Baja"), ("medium", "Media"), ("high", "Alta")];
 
+/// Frecuencia de repetición de una tarea (`""` = única / fija).
+pub const RECURRENCE: [(&str, &str, &str); 5] = [
+    ("", "Única / fija", "Se realiza una sola vez"),
+    ("daily", "Diaria", "Se repite cada día"),
+    ("weekly", "Semanal", "Se repite cada 7 días"),
+    ("biweekly", "Quincenal", "Se repite cada 14 días"),
+    ("monthly", "Mensual", "Se repite cada mes"),
+];
+
+/// Modo de aviso al portal / APK del cliente (por defecto manual).
+pub const NOTIFY_MODES: [(&str, &str, &str); 4] = [
+    ("manual", "Solo manual", "Tú eliges cuándo enviar el avance"),
+    ("on_done", "Al completar", "Avisa automáticamente al marcar Hecho"),
+    ("on_status", "Cada cambio", "Avisa cada vez que cambia de estado"),
+    ("daily", "Resumen diario", "Programa el aviso a las 9:00 AM (VE)"),
+];
+
+pub fn recurrence_label(key: &str) -> &'static str {
+    RECURRENCE.iter().find(|(k, _, _)| *k == key).map_or("Única / fija", |(_, l, _)| l)
+}
+
+pub fn notify_mode_label(key: &str) -> &'static str {
+    let k = if key.is_empty() { "manual" } else { key };
+    NOTIFY_MODES.iter().find(|(id, _, _)| *id == k).map_or("Solo manual", |(_, l, _)| l)
+}
+
+/// Calcula la próxima fecha ISO `YYYY-MM-DD` para una tarea recurrente.
+pub fn next_recurrence_date(current: &str, rec: &str) -> Option<String> {
+    if rec.is_empty() {
+        return None;
+    }
+    let base = NaiveDate::parse_from_str(current.get(..10).unwrap_or(current), "%Y-%m-%d")
+        .unwrap_or_else(|_| chrono::Local::now().date_naive());
+    let next = match rec {
+        "daily" => base + Duration::days(1),
+        "weekly" => base + Duration::days(7),
+        "biweekly" => base + Duration::days(14),
+        "monthly" => {
+            let (y, m) = if base.month() == 12 { (base.year() + 1, 1) } else { (base.year(), base.month() + 1) };
+            let last_day = NaiveDate::from_ymd_opt(if m == 12 { y + 1 } else { y }, if m == 12 { 1 } else { m + 1 }, 1)
+                .map_or(28, |d| (d - Duration::days(1)).day());
+            NaiveDate::from_ymd_opt(y, m, base.day().min(last_day))?
+        }
+        _ => return None,
+    };
+    Some(next.format("%Y-%m-%d").to_string())
+}
+
+/// Próximas 9:00 AM hora de Venezuela (UTC-4 = 13:00 UTC) en RFC-3339 para `notify_at`.
+pub fn next_morning_ve_iso() -> String {
+    let now_utc = chrono::Utc::now();
+    let ve = now_utc - Duration::hours(4);
+    let target_date = if ve.format("%H").to_string().parse::<u32>().unwrap_or(10) >= 9 {
+        ve.date_naive() + Duration::days(1)
+    } else {
+        ve.date_naive()
+    };
+    format!("{}T13:00:00Z", target_date.format("%Y-%m-%d"))
+}
+
+/// Codifica texto UTF-8 en porcentaje para enlaces `wa.me` y `mailto:`.
+pub fn urlencode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 32);
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else if b == b' ' {
+            out.push_str("%20");
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// Calcula equivalencias rápidas entre USD, EUR y VES usando la tasa BCV (Bs/USD).
+pub fn currency_equivalents(amount: f64, currency: &str, bcv_usd: f64) -> Vec<(String, String)> {
+    if !amount.is_finite() || amount <= 0.0 {
+        return Vec::new();
+    }
+    let usd_rate = if bcv_usd > 0.0 { bcv_usd } else { 0.0 };
+    let eur_per_usd = 0.92_f64;
+    let in_usd = match currency.to_ascii_uppercase().as_str() {
+        "VES" | "BS" => if usd_rate > 0.0 { amount / usd_rate } else { 0.0 },
+        "EUR" => amount / eur_per_usd,
+        _ => amount,
+    };
+    if in_usd <= 0.0 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let cur = currency.to_ascii_uppercase();
+    if cur != "USD" && cur != "USDT" {
+        out.push(("USD".into(), format!("${:.2}", round2(in_usd))));
+    }
+    if cur != "EUR" {
+        out.push(("EUR".into(), format!("€{:.2}", round2(in_usd * eur_per_usd))));
+    }
+    if cur != "VES" && cur != "BS" && usd_rate > 0.0 {
+        out.push(("Bs (BCV)".into(), format!("Bs {:.2}", round2(in_usd * usd_rate))));
+    }
+    out
+}
+
+/// Presets de resumen diario / semanal para enviar por WhatsApp, correo o portal del cliente.
+pub const SUMMARY_PRESETS: [(&str, &str); 4] = [
+    ("today", "Resumen de hoy"),
+    ("client", "Avance para cliente"),
+    ("tomorrow", "Pendientes de mañana"),
+    ("week", "Cierre semanal"),
+];
+
+pub fn build_daily_summary(preset: &str, w: &Work, today: &str, project_filter: Option<&str>) -> String {
+    let pf = project_filter.filter(|s| !s.is_empty() && *s != "all");
+    let matches_proj = |pid: &str| match pf {
+        None => true,
+        Some("_none") => pid.is_empty(),
+        Some(id) => pid == id,
+    };
+    let tasks: Vec<&Task> = w.tasks.iter().filter(|t| t.parent_id.is_empty() && matches_proj(&t.project_id)).collect();
+    let today_mins: f64 = w.time.iter().filter(|e| !e.running && e.date == today && matches_proj(&e.project_id)).map(|e| e.minutes.max(0.0)).sum();
+    let date_lbl = date_text_es(today);
+    let proj_hdr = pf
+        .filter(|s| *s != "_none")
+        .and_then(|id| w.project(id))
+        .map(|pr| format!(" — {}", pr.name))
+        .unwrap_or_default();
+    fn title_of(t: &Task) -> &str {
+        let s = t.title.trim();
+        if s.is_empty() { "Sin título" } else { s }
+    }
+    let line_of = |t: &Task| {
+        let key = w.task_key(t);
+        let pr = if pf.is_none() && !t.project_id.is_empty() {
+            let n = w.project_name(&t.project_id);
+            if n.is_empty() { String::new() } else { format!(" ({n})") }
+        } else {
+            String::new()
+        };
+        if key.is_empty() { format!("• {}{pr}", title_of(t)) } else { format!("• [{key}] {}{pr}", title_of(t)) }
+    };
+    let mut lines: Vec<String> = Vec::new();
+    match preset {
+        "client" => {
+            lines.push(format!("Hola! Te comparto el avance{proj_hdr} ({date_lbl}):"));
+            let done_today: Vec<&&Task> = tasks.iter().filter(|t| t.status == "done" && (t.done_at.starts_with(today) || t.updated_at.starts_with(today))).collect();
+            let doing: Vec<&&Task> = tasks.iter().filter(|t| t.status == "doing" || t.status == "review").collect();
+            let next: Vec<&&Task> = tasks.iter().filter(|t| t.status == "todo").take(4).collect();
+            if !done_today.is_empty() {
+                lines.push(String::new());
+                lines.push("Completado:".into());
+                for t in &done_today {
+                    lines.push(format!("• {}", title_of(t)));
+                }
+            }
+            if !doing.is_empty() {
+                lines.push(String::new());
+                lines.push("En progreso / revisión:".into());
+                for t in &doing {
+                    lines.push(format!("• {} ({})", title_of(t), task_status_label(&t.status)));
+                }
+            }
+            if !next.is_empty() {
+                lines.push(String::new());
+                lines.push("Próximos pasos:".into());
+                for t in next {
+                    lines.push(format!("• {}", title_of(t)));
+                }
+            }
+            if done_today.is_empty() && doing.is_empty() {
+                lines.push(String::new());
+                lines.push("Seguimos trabajando según lo planificado.".into());
+            }
+            lines.push(String::new());
+            lines.push("Cualquier comentario me dices por aquí o desde tu portal.".into());
+        }
+        "tomorrow" => {
+            let tomorrow = NaiveDate::parse_from_str(today, "%Y-%m-%d")
+                .map(|d| (d + Duration::days(1)).format("%Y-%m-%d").to_string())
+                .unwrap_or_else(|_| today.to_string());
+            lines.push(format!("Plan y pendientes{proj_hdr} — próximo día ({})", short_date_es(&tomorrow)));
+            let overdue: Vec<&&Task> = tasks.iter().filter(|t| t.status != "done" && !t.due_date.is_empty() && t.due_date.as_str() < today).collect();
+            let due_soon: Vec<&&Task> = tasks.iter().filter(|t| t.status != "done" && (t.due_date == today || t.due_date == tomorrow)).collect();
+            let high: Vec<&&Task> = tasks.iter().filter(|t| t.status != "done" && t.priority == "high" && !overdue.iter().any(|x| x.id == t.id) && !due_soon.iter().any(|x| x.id == t.id)).collect();
+            if !overdue.is_empty() {
+                lines.push(String::new());
+                lines.push("Atrasadas:".into());
+                for t in overdue { lines.push(format!("{} · venció {}", line_of(t), short_date_es(&t.due_date))); }
+            }
+            if !due_soon.is_empty() {
+                lines.push(String::new());
+                lines.push("Vencen hoy / mañana:".into());
+                for t in due_soon { lines.push(line_of(t)); }
+            }
+            if !high.is_empty() {
+                lines.push(String::new());
+                lines.push("Prioridad alta:".into());
+                for t in high { lines.push(line_of(t)); }
+            }
+            if lines.len() == 1 {
+                lines.push(String::new());
+                lines.push("Sin vencimientos urgentes ni tareas de prioridad alta pendientes.".into());
+            }
+        }
+        "week" => {
+            let week_ago = NaiveDate::parse_from_str(today, "%Y-%m-%d")
+                .map(|d| (d - Duration::days(6)).format("%Y-%m-%d").to_string())
+                .unwrap_or_else(|_| today.to_string());
+            let week_mins: f64 = w.time.iter().filter(|e| !e.running && e.date.as_str() >= week_ago.as_str() && e.date.as_str() <= today && matches_proj(&e.project_id)).map(|e| e.minutes.max(0.0)).sum();
+            let done_wk: Vec<&&Task> = tasks.iter().filter(|t| t.status == "done" && (t.done_at.get(..10).unwrap_or("") >= week_ago.as_str() || t.updated_at.get(..10).unwrap_or("") >= week_ago.as_str())).collect();
+            let open_n = tasks.iter().filter(|t| t.status != "done").count();
+            lines.push(format!("Cierre semanal{proj_hdr} ({} – {})", short_date_es(&week_ago), short_date_es(today)));
+            lines.push(format!("• Completadas: {}  ·  Pendientes: {}  ·  Tiempo: {}", done_wk.len(), open_n, duration_text(week_mins)));
+            if !done_wk.is_empty() {
+                lines.push(String::new());
+                lines.push("Logros de la semana:".into());
+                for t in done_wk.iter().take(15) { lines.push(line_of(t)); }
+            }
+        }
+        _ => {
+            let done_today: Vec<&&Task> = tasks.iter().filter(|t| t.status == "done" && (t.done_at.starts_with(today) || t.updated_at.starts_with(today))).collect();
+            let doing: Vec<&&Task> = tasks.iter().filter(|t| t.status == "doing").collect();
+            let review: Vec<&&Task> = tasks.iter().filter(|t| t.status == "review").collect();
+            lines.push(format!("Resumen del día{proj_hdr} — {date_lbl}"));
+            lines.push(format!("Tiempo registrado hoy: {}", duration_text(today_mins)));
+            if !done_today.is_empty() {
+                lines.push(String::new());
+                lines.push(format!("Terminadas hoy ({}):", done_today.len()));
+                for t in &done_today { lines.push(line_of(t)); }
+            }
+            if !doing.is_empty() {
+                lines.push(String::new());
+                lines.push(format!("En curso ({}):", doing.len()));
+                for t in &doing { lines.push(line_of(t)); }
+            }
+            if !review.is_empty() {
+                lines.push(String::new());
+                lines.push(format!("En revisión ({}):", review.len()));
+                for t in &review { lines.push(line_of(t)); }
+            }
+            if done_today.is_empty() && doing.is_empty() && review.is_empty() {
+                lines.push(String::new());
+                lines.push("Todavía no hay tareas en curso ni completadas hoy.".into());
+            }
+        }
+    }
+    lines.join("\n")
+}
+
 pub const DEFAULT_STAGES: [&str; 4] = ["Arranque", "En curso", "Revisión", "Entregado"];
 
 /// `RELATIONS`: tipo, cómo se lee desde la tarea que la guarda, cómo desde la otra, y su color
@@ -737,6 +986,9 @@ impl<'a> Work<'a> {
     }
 
     pub fn task_currency(&self, task: &Task) -> String {
+        if !task.currency.trim().is_empty() {
+            return task.currency.clone();
+        }
         self.project(&task.project_id).map_or_else(|| self.currency.clone(), |p| self.project_currency(p))
     }
 

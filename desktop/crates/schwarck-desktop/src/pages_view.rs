@@ -78,7 +78,7 @@ pub fn emoji_icon(emoji: &str) -> IconName {
     ICONS.iter().find(|(e, _)| e.trim_end_matches('\u{FE0F}') == bare).map_or(IconName::FileText, |(_, i)| *i)
 }
 
-fn page_icon(p: &Page) -> IconName {
+pub(crate) fn page_icon(p: &Page) -> IconName {
     if p.icon.is_empty() { IconName::FileText } else { emoji_icon(&p.icon) }
 }
 
@@ -89,7 +89,7 @@ fn hex_color(c: &str) -> Option<u32> {
     u32::from_str_radix(c.trim_start_matches('#'), 16).ok().filter(|_| c.starts_with('#') && c.len() == 7)
 }
 
-fn cover_bg(color: &str) -> gpui::Background {
+pub(crate) fn cover_bg(color: &str) -> gpui::Background {
     if color == "sky" {
         return linear_gradient(160.0, linear_color_stop(color_from_hex(0xcfe9f8), 0.0), linear_color_stop(color_from_hex(0xfff6e6), 1.0));
     }
@@ -150,7 +150,7 @@ pub enum PageMenu {
     Pick(Pick, At),
 }
 
-/// Qué se escribe del bloque activo: su texto, el cuerpo de un desplegable o una celda.
+/// Qué se escribe del bloque activo: su texto, el cuerpo de un desplegable, una celda o un campo estructurado.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Field {
     Text,
@@ -158,6 +158,10 @@ pub enum Field {
     Cell(usize, usize),
     /// El título de un enlace web.
     Title,
+    /// El título de un bloque estructurado (`numbers`, `gallery`, `goals`, etc.).
+    BlockTitle,
+    /// Una propiedad de un elemento dentro de un bloque estructurado (`items[idx][prop]`).
+    Item(usize, &'static str),
 }
 
 /// Lo que se hace con una tabla.
@@ -1462,6 +1466,7 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
             }
         }
         "table" => table_block(app, w, b, p, cx),
+        k if pages::is_rich(k) => rich_block(app, b, p, cx),
         "toc" => {
             let heads: Vec<(String, String, String)> = page
                 .blocks
@@ -1786,6 +1791,145 @@ fn table_block(app: &SchwarckApp, w: &Work, b: &Value, p: Palette, cx: &mut Cont
         .into_any_element()
 }
 
+/// `rich_block`: renderiza y edita en línea los 8 bloques estructurados (paridad con propuestas).
+fn rich_block(app: &SchwarckApp, b: &Value, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let id = b_str(b, "id").to_string();
+    let kind = b_kind(b).to_string();
+    let ico = match kind.as_str() {
+        "numbers" => IconName::ChartColumn,
+        "gallery" => IconName::Picture,
+        "goals" => IconName::Flag,
+        "scope" => IconName::CircleCheck,
+        "timeline" => IconName::Calendar,
+        "team" => IconName::Persons,
+        "testimonials" => IconName::QuoteOpen,
+        _ => IconName::Briefcase,
+    };
+    let slot = |key: String, field: Field, val: &str, ph: &str, sz: f32, bold: bool, accent: bool, muted: bool, italic: bool, cx: &mut Context<SchwarckApp>| -> AnyElement {
+        let editing = app.pages_ui.active.as_deref() == Some(id.as_str()) && app.pages_ui.field == field;
+        let ed = editing.then(|| field_editor_w(app, sz, sz * 1.38, if bold { FontWeight::BOLD } else if !muted { FontWeight::MEDIUM } else { FontWeight::NORMAL }, p).into_any_element());
+        let bid = id.clone();
+        rich_text_slot(ElementId::Name(key.into()), val, ph, ed, sz, bold, accent, muted, italic, p)
+            .on_click(cx.listener(move |this, _ev, win, cx| this.page_activate_field(&bid, field, None, win, cx)))
+            .into_any_element()
+    };
+    let title_val = b.get("title").and_then(Value::as_str).unwrap_or("");
+    let title_el = slot(format!("pg-rb-t-{id}"), Field::BlockTitle, title_val, kind_label(&kind), 15.0, true, false, false, false, cx);
+    let bid_add = id.clone();
+    let k_add = kind.clone();
+    let add_btn = button(ElementId::Name(format!("pg-rb-add-{id}").into()), "Añadir", BtnVariant::Ghost, BtnSize::Sm, Some(IconName::Plus), None, false, false, p)
+        .on_click(cx.listener(move |this, _ev, _w, cx| this.page_rich_add_item(&bid_add, &k_add, cx)))
+        .into_any_element();
+    let items: Vec<Value> = b.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+    let total = items.len();
+    let wide = app.view_w >= 860.0;
+    let body: AnyElement = match kind.as_str() {
+        "numbers" => {
+            let cards: Vec<AnyElement> = items.iter().enumerate().map(|(i, it)| {
+                let s = |k: &str| it.get(k).and_then(Value::as_str).unwrap_or("");
+                let rm = (total > 1).then(|| rich_rm_btn(&id, i, p, cx));
+                rich_item_card(None, rm, vec![
+                    slot(format!("pg-rb-{id}-{i}-v"), Field::Item(i, "value"), s("value"), "99 %", 22.0, true, true, false, false, cx),
+                    slot(format!("pg-rb-{id}-{i}-l"), Field::Item(i, "label"), s("label"), "Métrica", 13.0, false, false, false, false, cx),
+                    slot(format!("pg-rb-{id}-{i}-n"), Field::Item(i, "note"), s("note"), "Nota opcional", 11.5, false, false, true, false, cx),
+                ], p).into_any_element()
+            }).collect();
+            rich_grid(if wide { 3 } else { 1 }, cards).into_any_element()
+        }
+        "gallery" | "work" => {
+            let is_work = kind == "work";
+            let cards: Vec<AnyElement> = items.iter().enumerate().map(|(i, it)| {
+                let s = |k: &str| it.get(k).and_then(Value::as_str).unwrap_or("");
+                let rm = (total > 1).then(|| rich_rm_btn(&id, i, p, cx));
+                let img_uri = s("image");
+                let img_el = crate::shared::photo_fill(app, img_uri, Corners::all(Radius::Sm.px()));
+                let (bid_u, idx) = (id.clone(), i);
+                let fields = if is_work {
+                    vec![
+                        slot(format!("pg-rb-{id}-{i}-t"), Field::Item(i, "title"), s("title"), "Nombre del proyecto", 13.5, true, false, false, false, cx),
+                        slot(format!("pg-rb-{id}-{i}-x"), Field::Item(i, "text"), s("text"), "Resultado o breve resumen…", 12.0, false, false, true, false, cx),
+                    ]
+                } else {
+                    vec![slot(format!("pg-rb-{id}-{i}-c"), Field::Item(i, "caption"), s("caption"), "Pie de imagen…", 12.0, false, false, true, false, cx)]
+                };
+                rich_media_item_card(
+                    ElementId::Name(format!("pg-rb-img-{id}-{i}").into()),
+                    img_el,
+                    rm,
+                    fields,
+                    |box_el| box_el.on_click(cx.listener(move |this, _ev, win, cx| this.page_upload_item_image(bid_u.clone(), idx, win, cx))),
+                    p,
+                ).into_any_element()
+            }).collect();
+            rich_grid(if wide { if is_work { 2 } else { 3 } } else { 1 }, cards).into_any_element()
+        }
+        "timeline" => {
+            let rows: Vec<AnyElement> = items.iter().enumerate().map(|(i, it)| {
+                let s = |k: &str| it.get(k).and_then(Value::as_str).unwrap_or("");
+                let rm = (total > 1).then(|| rich_rm_btn(&id, i, p, cx));
+                rich_timeline_row(
+                    i,
+                    total,
+                    slot(format!("pg-rb-{id}-{i}-w"), Field::Item(i, "when"), s("when"), "Semana 1", 11.5, true, true, false, false, cx),
+                    slot(format!("pg-rb-{id}-{i}-t"), Field::Item(i, "title"), s("title"), "Nombre de la fase", 14.0, true, false, false, false, cx),
+                    slot(format!("pg-rb-{id}-{i}-x"), Field::Item(i, "text"), s("text"), "Entregables y detalles…", 12.5, false, false, true, false, cx),
+                    rm,
+                    p,
+                ).into_any_element()
+            }).collect();
+            rich_stack(rows).into_any_element()
+        }
+        "team" => {
+            let cards: Vec<AnyElement> = items.iter().enumerate().map(|(i, it)| {
+                let s = |k: &str| it.get(k).and_then(Value::as_str).unwrap_or("");
+                let rm = (total > 1).then(|| rich_rm_btn(&id, i, p, cx));
+                let av = rich_team_avatar(s("name"), p);
+                rich_item_card(Some(av), rm, vec![
+                    slot(format!("pg-rb-{id}-{i}-n"), Field::Item(i, "name"), s("name"), "Nombre", 13.5, true, false, false, false, cx),
+                    slot(format!("pg-rb-{id}-{i}-r"), Field::Item(i, "role"), s("role"), "Rol o especialidad", 12.0, false, true, false, false, cx),
+                    slot(format!("pg-rb-{id}-{i}-x"), Field::Item(i, "text"), s("text"), "Breve descripción…", 12.0, false, false, true, false, cx),
+                ], p).into_any_element()
+            }).collect();
+            rich_grid(if wide { 2 } else { 1 }, cards).into_any_element()
+        }
+        "testimonials" => {
+            let cards: Vec<AnyElement> = items.iter().enumerate().map(|(i, it)| {
+                let s = |k: &str| it.get(k).and_then(Value::as_str).unwrap_or("");
+                let rm = (total > 1).then(|| rich_rm_btn(&id, i, p, cx));
+                let lead = icon(IconName::QuoteOpen, 16.0, p.accent).into_any_element();
+                rich_item_card(Some(lead), rm, vec![
+                    slot(format!("pg-rb-{id}-{i}-q"), Field::Item(i, "quote"), s("quote"), "Escribe la cita del cliente…", 13.0, false, false, false, true, cx),
+                    slot(format!("pg-rb-{id}-{i}-n"), Field::Item(i, "name"), s("name"), "Nombre", 12.5, true, false, false, false, cx),
+                    slot(format!("pg-rb-{id}-{i}-r"), Field::Item(i, "role"), s("role"), "Cargo · Empresa", 11.5, false, false, true, false, cx),
+                ], p).into_any_element()
+            }).collect();
+            rich_grid(if wide { 2 } else { 1 }, cards).into_any_element()
+        }
+        _ => {
+            // `goals` | `scope`
+            let is_scope = kind == "scope";
+            let rows: Vec<AnyElement> = items.iter().enumerate().map(|(i, it)| {
+                let s = |k: &str| it.get(k).and_then(Value::as_str).unwrap_or("");
+                let rm = (total > 1).then(|| rich_rm_btn(&id, i, p, cx));
+                let lead = icon(if is_scope { IconName::CircleCheck } else { IconName::Flag }, 16.0, if is_scope { p.success } else { p.accent }).into_any_element();
+                rich_item_card(Some(lead), rm, vec![
+                    slot(format!("pg-rb-{id}-{i}-t"), Field::Item(i, "title"), s("title"), if is_scope { "Entregable o partida" } else { "Objetivo clave" }, 13.5, true, false, false, false, cx),
+                    slot(format!("pg-rb-{id}-{i}-x"), Field::Item(i, "text"), s("text"), "Descripción…", 12.5, false, false, true, false, cx),
+                ], p).into_any_element()
+            }).collect();
+            rich_stack(rows).into_any_element()
+        }
+    };
+    rich_block_shell(ico, kind_label(&kind), title_el, add_btn, body, p).into_any_element()
+}
+
+fn rich_rm_btn(block_id: &str, idx: usize, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let bid = block_id.to_string();
+    compact_icon_btn(ElementId::Name(format!("pg-rb-rm-{block_id}-{idx}").into()), IconName::Xmark, true, false, p)
+        .on_click(cx.listener(move |this, _ev, _w, cx| this.page_rich_remove_item(&bid, idx, cx)))
+        .into_any_element()
+}
+
 /// Lo que viaja al arrastrar un bloque por su asa.
 #[derive(Clone)]
 pub struct DraggedBlock {
@@ -1965,6 +2109,14 @@ fn kind_lead(kind: &str) -> &'static str {
         "bookmark" => "www",
         "video" => "▶",
         "file" => "PDF",
+        "numbers" => "123",
+        "gallery" => "Gal",
+        "goals" => "Meta",
+        "scope" => "Alc",
+        "timeline" => "Cal",
+        "team" => "Eq",
+        "testimonials" => "Cita",
+        "work" => "Caso",
         _ => "≡",
     }
 }
@@ -2172,6 +2324,10 @@ fn editor(app: &SchwarckApp, w: &Work, page: &Page, p: Palette, cx: &mut Context
         );
         more = more.child(div().absolute().top(px(36.0)).right_0().child(below_end(seq, 40.0, panel_box(224.0, rows, p))));
     }
+    let pinned = page.pinned_home;
+    let pin_btn = icon_button("pg-pin", IconName::MapPin, if pinned { BtnVariant::Secondary } else { BtnVariant::Ghost }, BtnSize::Sm, p)
+        .tip(if pinned { "Quitar de Inicio" } else { "Fijar en Inicio" }, p)
+        .on_click(cx.listener(|this, _ev, _w, cx| this.page_toggle_pin(cx)));
     let bar = div()
         .flex()
         .items_center()
@@ -2179,6 +2335,7 @@ fn editor(app: &SchwarckApp, w: &Work, page: &Page, p: Palette, cx: &mut Context
         .child(icon_button("pg-back", IconName::ArrowLeft, BtnVariant::Ghost, BtnSize::Sm, p).tip("Volver", p).on_click(cx.listener(|this, _ev, _w, cx| this.close_page(cx))))
         .child(nav)
         .when(app.view_w >= 640.0, |d| d.child(div().flex_none().text_xs().text_color(p.muted).child(edited_text_es(&page.updated_at))))
+        .child(pin_btn)
         .child(star)
         .child(more);
 
@@ -2651,6 +2808,8 @@ impl SchwarckApp {
             Field::Text | Field::Title => b_text(b).to_string(),
             Field::Body => b_str(b, "body").to_string(),
             Field::Cell(r, c) => b.get("rows").and_then(|rows| rows.get(r)).and_then(|row| row.get(c)).and_then(Value::as_str).unwrap_or("").to_string(),
+            Field::BlockTitle => b.get("title").and_then(Value::as_str).unwrap_or("").to_string(),
+            Field::Item(i, prop) => b.get("items").and_then(|arr| arr.get(i)).and_then(|it| it.get(prop)).and_then(Value::as_str).unwrap_or("").to_string(),
         };
         let host = pages_io::host_of(b_str(b, "url"));
         if field == Field::Text {
@@ -2703,6 +2862,12 @@ impl SchwarckApp {
                         Field::Cell(r, c) => {
                             if let Some(cell) = b.get_mut("rows").and_then(|rows| rows.get_mut(r)).and_then(|row| row.get_mut(c)) {
                                 *cell = json!(text);
+                            }
+                        }
+                        Field::BlockTitle => b["title"] = json!(text.replace('\n', " ")),
+                        Field::Item(i, prop) => {
+                            if let Some(it) = b.get_mut("items").and_then(Value::as_array_mut).and_then(|arr| arr.get_mut(i)) {
+                                it[prop] = json!(text);
                             }
                         }
                         Field::Text => {}
@@ -2794,6 +2959,18 @@ impl SchwarckApp {
                     "video" => self.page_url_open(id, "Pega el enlace de YouTube, Vimeo o Loom", window, cx),
                     _ => {}
                 }
+            }
+            k if pages::is_rich(k) => {
+                let mut seeded = schwarck_core::editor::block(k, json!({}));
+                seeded["id"] = json!(id_s.clone());
+                let next = block("p", "");
+                self.page_edit_now(cx, |pg| {
+                    if let Some(i) = pg.blocks.iter().position(|b| b_str(b, "id") == id_s) {
+                        pg.blocks[i] = seeded;
+                        pg.blocks.insert(i + 1, next);
+                    }
+                });
+                self.pages_ui.active = None;
             }
             "subpage" => {
                 let Some(page_id) = self.page_open.clone() else { return };
@@ -3075,6 +3252,67 @@ impl SchwarckApp {
             if kind == "bookmark" && b_text(b).is_empty() {
                 b["text"] = json!(host);
             }
+        });
+    }
+
+    /// Fija o quita la página actual del widget «Páginas fijadas» de la pantalla de Inicio.
+    pub fn page_toggle_pin(&mut self, cx: &mut Context<Self>) {
+        let mut now_pinned = false;
+        self.page_edit_now(cx, |pg| {
+            pg.pinned_home = !pg.pinned_home;
+            now_pinned = pg.pinned_home;
+        });
+        if now_pinned {
+            if !self.home_layout.iter().any(|s| s.id == "pinned_pages") {
+                self.home_layout.push(schwarck_core::models::HomeWidgetSlot {
+                    id: "pinned_pages".into(),
+                    size: "m".into(),
+                    rows: 1,
+                });
+                self.save_home_layout_now();
+            }
+            self.push_toast("Página fijada en Inicio", Tone::Success, cx);
+        } else {
+            self.push_toast("Página quitada de Inicio", Tone::Default, cx);
+        }
+    }
+
+    fn page_rich_add_item(&mut self, block_id: &str, kind: &str, cx: &mut Context<Self>) {
+        let mut fields = schwarck_core::editor::item_fields(kind);
+        if let Some(o) = fields.as_object_mut() {
+            o.insert("id".into(), json!(schwarck_core::editor::uid()));
+        }
+        self.page_block_edit(block_id, cx, |b| {
+            if !b.get("items").is_some_and(Value::is_array) {
+                b["items"] = json!([]);
+            }
+            if let Some(arr) = b.get_mut("items").and_then(Value::as_array_mut) {
+                arr.push(fields);
+            }
+        });
+    }
+
+    fn page_rich_remove_item(&mut self, block_id: &str, idx: usize, cx: &mut Context<Self>) {
+        self.pages_ui.active = None;
+        self.page_block_edit(block_id, cx, |b| {
+            if let Some(arr) = b.get_mut("items").and_then(Value::as_array_mut)
+                && idx < arr.len()
+                && arr.len() > 1
+            {
+                arr.remove(idx);
+            }
+        });
+    }
+
+    fn page_upload_item_image(&mut self, block_id: String, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let spec = self.page_spec(true);
+        self.pick_and_stage(spec, window, cx, move |this, file, _w, cx| {
+            let uri = file.uri();
+            this.page_block_edit(&block_id, cx, |b| {
+                if let Some(it) = b.get_mut("items").and_then(Value::as_array_mut).and_then(|arr| arr.get_mut(idx)) {
+                    it["image"] = json!(uri);
+                }
+            });
         });
     }
 

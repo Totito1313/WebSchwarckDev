@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use std::cmp::Ordering;
 
 /// `KINDS`: tipo, nombre, texto de ayuda dentro del bloque y lo que se ve en el buscador «/».
-pub const KINDS: [(&str, &str, &str, &str); 20] = [
+pub const KINDS: [(&str, &str, &str, &str); 28] = [
     ("p", "Texto", "Escribe, o pulsa «/» para elegir un bloque", "Párrafo"),
     ("h1", "Título", "Título", "#"),
     ("h2", "Subtítulo", "Subtítulo", "##"),
@@ -37,7 +37,57 @@ pub const KINDS: [(&str, &str, &str, &str); 20] = [
     ("video", "Vídeo", "Pie del vídeo (opcional)", "YouTube, Vimeo o Loom"),
     ("file", "PDF", "", "Un documento adjunto"),
     ("toc", "Índice", "", "Los títulos de esta página"),
+    // Bloques visuales estructurados (paridad con el editor de propuestas y documentos).
+    ("numbers", "Cifras clave", "", "KPIs y métricas destacadas en tarjetas"),
+    ("gallery", "Galería", "", "Cuadrícula de imágenes con pie"),
+    ("goals", "Objetivos", "", "Metas claras con descripción"),
+    ("scope", "Alcance", "", "Entregables y qué incluye"),
+    ("timeline", "Calendario", "", "Fases e hitos en línea temporal"),
+    ("team", "Equipo", "", "Personas, roles y breve bio"),
+    ("testimonials", "Testimonios", "", "Citas y opiniones de clientes"),
+    ("work", "Trabajos", "", "Casos anteriores con imagen"),
 ];
+
+/// Bloques visuales estructurados (comparten el mismo esquema JSON que `editor::block`).
+pub const RICH_BLOCKS: [&str; 8] = ["numbers", "gallery", "goals", "scope", "timeline", "team", "testimonials", "work"];
+
+pub fn is_rich(kind: &str) -> bool {
+    RICH_BLOCKS.contains(&kind)
+}
+
+/// Extrae hasta `max_lines` líneas limpias de vista previa del contenido de una página.
+pub fn page_preview_lines(page: &Page, max_lines: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    for b in &page.blocks {
+        if out.len() >= max_lines {
+            break;
+        }
+        let kind = b_kind(b);
+        let txt = b_text(b).trim();
+        if !txt.is_empty() && !matches!(kind, "divider" | "toc") {
+            let prefix = match kind {
+                "todo" => if b_checked(b) { "✓ " } else { "○ " },
+                "bullet" => "• ",
+                _ => "",
+            };
+            let clean: String = txt.lines().next().unwrap_or("").trim().chars().take(90).collect();
+            if !clean.is_empty() {
+                out.push(format!("{prefix}{clean}"));
+            }
+            continue;
+        }
+        if is_rich(kind) {
+            let t = b.get("title").and_then(Value::as_str).unwrap_or("").trim();
+            let n = b.get("items").and_then(Value::as_array).map_or(0, Vec::len);
+            let label = if t.is_empty() { kind_label(kind) } else { t };
+            out.push(if n > 0 { format!("{label} ({n})") } else { label.to_string() });
+        } else if kind == "table" {
+            let rows = b.get("rows").and_then(Value::as_array).map_or(0, Vec::len);
+            out.push(format!("Tabla · {rows} filas"));
+        }
+    }
+    out
+}
 
 /// `TEXTUAL`: los bloques que se escriben (y se pueden convertir entre sí, `CONVERTIBLE`).
 pub const TEXTUAL: [&str; 11] = ["p", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "callout", "code", "toggle"];

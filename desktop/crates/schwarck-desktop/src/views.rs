@@ -32,7 +32,7 @@ use schwarck_ui::{Pressable, Tip,
     composed_chart_smooth, context_menu_popover, context_menu_popover_flip, data_grid_row_at,
     donut_chart_pro, dropdown_item, dropdown_section_header, empty_state, fold_parts, funnel_stage_row, hero_meter_sm,
     grid_col_header, group_segment_left, group_segment_right, hero_alert, hero_button,
-    hero_button_icon, hero_button_md, hero_checkbox, hero_chip, hero_timeline_row, icon, icon_button,
+    hero_button_icon, hero_button_md, hero_checkbox, hero_chip, hero_timeline_row, icon, icon_button, pinned_page_card, rich_grid,
     kpi_cell, kpi_cell_sized, kpi_group_cols, kpi_group_interactive,
     list_actions_header, list_plain_header, list_select_cell, list_select_header,
     milestone_progress_bar, mini_proportion_bar, person_avatar, icon_panel, icon_tile,
@@ -69,6 +69,7 @@ pub const HOME_WIDGETS_CATALOG: &[WidgetMeta] = &[
     WidgetMeta { id: "claude", title: "Conector MCP", desc: "Si el conector MCP está conectado y lo que agregó este mes.", icon: IconName::Sparkles, sizes: ALL_WIDGET_SIZES, default_size: "s" },
     WidgetMeta { id: "spaces", title: "Espacios", desc: "Cada espacio con sus tareas abiertas y sus horas del mes.", icon: IconName::Folder, sizes: ALL_WIDGET_SIZES, default_size: "m" },
     WidgetMeta { id: "backup", title: "Copia de seguridad", desc: "Cuándo fue la última y hacer otra con un toque.", icon: IconName::ShieldCheck, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetMeta { id: "pinned_pages", title: "Páginas fijadas", desc: "Tus páginas fijadas como acceso directo con vista previa.", icon: IconName::Bookmark, sizes: ALL_WIDGET_SIZES, default_size: "m" },
     WidgetMeta { id: "health", title: "Conexiones", desc: "Supabase, la web y el conector MCP: si responden y cuánto tardan.", icon: IconName::CloudCheck, sizes: ALL_WIDGET_SIZES, default_size: "s" },
 ];
 
@@ -484,6 +485,63 @@ fn feature_widget(app: &SchwarckApp, shown: &crate::board::Shown, editing: bool,
                     }
                 })));
             widget_pro("Copia de seguridad", None, act, false, body, p).into_any_element()
+        }
+        "pinned_pages" => {
+            let act = widget_header_with_ctx("pinned_pages", editing, Some(go(Section::Paginas, "Páginas", "pg", cx)), p, cx);
+            let mut list: Vec<&schwarck_core::models::Page> = app.snapshot.pages.iter().filter(|pg| pg.pinned_home).collect();
+            let using_favs = list.is_empty();
+            if using_favs {
+                list = app.snapshot.pages.iter().filter(|pg| pg.favorite).collect();
+            }
+            list.sort_by(|a, b| schwarck_core::pages::by_updated(a, b));
+            let body: AnyElement = if list.is_empty() {
+                feature_empty(
+                    IconName::Bookmark,
+                    "Sin páginas fijadas",
+                    "Abre cualquier página de trabajo y toca el pin para tenerla aquí con vista previa.",
+                    hero_button("hw-pg-open", "Ir a Páginas", BtnVariant::Secondary, p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| if !this.home_editing { this.go_section(Section::Paginas, cx); }))
+                        .into_any_element(),
+                    p,
+                )
+                .into_any_element()
+            } else {
+                let cols = shown.cards().clamp(1, 3) as u16;
+                let max_items = (cols as usize * (shown.rows.max(1) as usize + usize::from(expanded))).min(6);
+                let show_cover = expanded || shown.rows > 1 || cols <= 2;
+                let preview_n = if shown.rows > 1 { 4 } else if expanded { 3 } else if shown.columns() <= 1 { 1 } else { 2 };
+                let cards: Vec<AnyElement> = list
+                    .into_iter()
+                    .take(max_items)
+                    .map(|pg| {
+                        let pid = pg.id.clone();
+                        let title = schwarck_core::pages::page_title(pg);
+                        let meta = format!("{} · {}", schwarck_core::pages::plural(pg.blocks.len(), "bloque", "bloques"), schwarck_core::models::edited_text_es(&pg.updated_at));
+                        let cbg = pg.cover.get("color").and_then(serde_json::Value::as_str).map(crate::pages_view::cover_bg);
+                        let lines = schwarck_core::pages::page_preview_lines(pg, preview_n);
+                        pinned_page_card(
+                            ElementId::Name(format!("hw-pp-{}", pg.id).into()),
+                            title,
+                            meta,
+                            crate::pages_view::page_icon(pg),
+                            cbg,
+                            lines,
+                            pg.pinned_home,
+                            show_cover,
+                            p,
+                        )
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            if !this.home_editing {
+                                this.open_page(&pid, cx);
+                            }
+                        }))
+                        .into_any_element()
+                    })
+                    .collect();
+                rich_grid(cols, cards).into_any_element()
+            };
+            let sub = if using_favs { Some("Favoritas (fija una página para anclarla aquí)".into()) } else { Some("Acceso rápido con vista previa".into()) };
+            widget_pro("Páginas fijadas", sub, act, false, body, p).into_any_element()
         }
         _ => {
             let act = widget_header_with_ctx("health", editing, None, p, cx);
@@ -3790,7 +3848,7 @@ fn render_home_widget_slot(
         }
 
         /* ── Las funciones nuevas: conversaciones, marketing, portal, Claude, espacios, copia y conexiones ── */
-        "chat" | "mk_week" | "campaigns" | "portal" | "claude" | "spaces" | "backup" | "health" => feature_widget(app, shown, editing, p, cx),
+        "chat" | "mk_week" | "campaigns" | "portal" | "claude" | "spaces" | "backup" | "health" | "pinned_pages" => feature_widget(app, shown, editing, p, cx),
 
         /* ── 15. Lo último que pasó (`Actividad`: densidad Compact=5 / Regular=8 / Expanded=12) ── */
         _ => {

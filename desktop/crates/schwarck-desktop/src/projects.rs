@@ -696,11 +696,21 @@ pub fn render_project_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Con
     .into_iter()
     .flatten()
     .collect();
+    let pid_sum = pr.id.clone();
+    let pid_new = pr.id.clone();
     let actions = div()
         .flex()
         .flex_wrap()
         .items_center()
         .gap_token(Space::S)
+        .child(
+            hero_button_icon("pr-summary", IconName::PaperPlane, "Resumen cliente", BtnVariant::Secondary, p)
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.open_task_summary("client", Some(pid_sum.clone()), cx))),
+        )
+        .child(
+            hero_button_icon("pr-new-task", IconName::Plus, "Nueva tarea", BtnVariant::Primary, p)
+                .on_click(cx.listener(move |this, _ev, w, cx| this.open_task_wizard(Some(pid_new.clone()), "todo", w, cx))),
+        )
         .child(space_dropdown(app, pr, p, cx))
         .child(status_dropdown(app, pr, p, cx))
         .child(actions_group(app, pr, s.unbilled_value, &s.cur, p, cx));

@@ -43,6 +43,7 @@ mod richtext;
 mod servicios_view;
 mod shared;
 mod widget_grid;
+mod task_modal;
 mod task_page;
 #[cfg(test)]
 mod shots;
@@ -554,6 +555,10 @@ pub enum ModalKind {
     LibEdit,
     /// `PayForm` de Formas de cobro.
     PayEdit,
+    /// Resumen del día / avance de tareas para compartir o enviar al portal.
+    TaskSummary,
+    /// Informe ejecutivo «Estado de negocio» desde Dinero.
+    BusinessBrief,
     /// Lo de cada portal: publicación, petición, anuncio, trabajo, reporte, recurso, reunión,
     /// cifras, lead o plantilla (`portal_cliente.rs`).
     PortalItem(portal_cliente::PortalForm),
@@ -739,6 +744,10 @@ pub struct SchwarckApp {
     pub editing_customer_id: Option<String>,
     pub editing_catalog_id: Option<String>,
     pub tasks_kanban: bool,
+    pub tasks_view: &'static str,
+    pub task_wizard: Option<task_modal::TaskWizardState>,
+    pub task_summary: Option<task_modal::TaskSummaryState>,
+    pub brief_seq: u64,
     /// Tareas (`Tareas.jsx`): la ficha abierta (`#/tareas/<id>`), el proyecto elegido (`?p=`),
     /// «Ocultar hechas», el menú de una tarea (y su submenú), el de la barra de acciones, la lista
     /// (orden, filtros, columnas ocultas y cuántas filas se ven), el arrastre del tablero (la
@@ -1111,8 +1120,13 @@ impl SchwarckApp {
             _ => cx.notify(),
         })
         .detach();
-        // `localStorage['negocio-tareas-vista']`: el tablero salvo que se eligiera la lista.
-        let tasks_board = db.get_meta(tasks::VIEW_META).ok().flatten().as_deref() != Some("list");
+        // `localStorage['negocio-tareas-vista']`: resumen por defecto, o tablero/lista si se eligió.
+        let tasks_view: &'static str = match db.get_meta(tasks::VIEW_META).ok().flatten().as_deref() {
+            Some("board") => "board",
+            Some("list") => "list",
+            _ => "overview",
+        };
+        let tasks_board = tasks_view == "board";
         let catalog_list = db.get_meta(servicios_view::VIEW_META).ok().flatten().as_deref() == Some("list");
 
         copia_view::startup(&db);
@@ -1238,6 +1252,10 @@ impl SchwarckApp {
             editing_customer_id: None,
             editing_catalog_id: None,
             tasks_kanban: tasks_board,
+            tasks_view,
+            task_wizard: None,
+            task_summary: None,
+            brief_seq: 0,
             task_page: None,
             tasks_project: "all".into(),
             tasks_hide_done: false,
@@ -1474,11 +1492,13 @@ impl SchwarckApp {
         let task_name = task_id
             .as_deref()
             .and_then(|tid| self.snapshot.tasks.iter().find(|t| t.id == tid))
-            .map(|t| t.title.clone());
+            .map(|t| t.title.trim().to_string())
+            .filter(|s| !s.is_empty());
         let proj_name = project_id
             .as_deref()
             .and_then(|pid| self.snapshot.projects.iter().find(|pr| pr.id == pid))
-            .map(|pr| pr.name.clone());
+            .map(|pr| pr.name.trim().to_string())
+            .filter(|s| !s.is_empty());
         match (task_name, proj_name) {
             (Some(t), Some(pr)) => format!("{t} · {pr}"),
             (Some(t), None) => t,
@@ -3321,10 +3341,9 @@ impl SchwarckApp {
             self.create_page_now(&scope, "blank", cx);
             return;
         }
-        // `#/tareas/nueva`: la tarea se crea al momento y se abre su ficha.
+        // `#/tareas/nueva`: asistente flotante paso a paso para crear una tarea.
         if kind == ModalKind::NewTask {
-            self.go_section(Section::Tareas, cx);
-            self.add_task("todo", cx);
+            self.open_task_wizard(None, "todo", window, cx);
             return;
         }
         if let ModalKind::NewDoc(doc_type) = kind {
@@ -3753,6 +3772,8 @@ impl SchwarckApp {
             | ModalKind::LostLead
             | ModalKind::LeadOnboarding
             | ModalKind::NewProject
+            | ModalKind::TaskSummary
+            | ModalKind::BusinessBrief
             | ModalKind::HoursEntry
             | ModalKind::PortalPerms
             | ModalKind::PortalNew
@@ -3778,6 +3799,9 @@ impl SchwarckApp {
                 | ModalKind::LostLead
                 | ModalKind::LeadOnboarding
                 | ModalKind::NewProject
+                | ModalKind::NewTask
+                | ModalKind::TaskSummary
+                | ModalKind::BusinessBrief
                 | ModalKind::HoursEntry
                 | ModalKind::PortalPerms
                 | ModalKind::PortalNew
@@ -4952,7 +4976,7 @@ impl SchwarckApp {
     }
 
     /// La cabecera de los PDF con los datos de «Mi negocio» (lo que falte sale como en la web de Schwarck).
-    fn pdf_brand(&self) -> schwarck_pdf::PdfBrand {
+    pub(crate) fn pdf_brand(&self) -> schwarck_pdf::PdfBrand {
         use schwarck_core::negocio as ng;
         let mut brand = schwarck_pdf::PdfBrand::default();
         let name = ng::text(&self.biz, "name");
@@ -4971,7 +4995,7 @@ impl SchwarckApp {
     }
 
     /// Carpeta `pdfs` junto a la base local que está abierta (también con `SCHWARCK_DB_PATH`).
-    fn pdf_dir(&self) -> std::path::PathBuf {
+    pub(crate) fn pdf_dir(&self) -> std::path::PathBuf {
         let p = std::path::Path::new(&self.db_path);
         if self.db_path != ":memory:" && let Some(dir) = p.parent() {
             return dir.join("pdfs");
@@ -5482,6 +5506,15 @@ impl SchwarckApp {
         }
         if kind == ModalKind::NewProject {
             return projects::render_project_wizard(self, p, vh, cx);
+        }
+        if kind == ModalKind::NewTask {
+            return self.render_task_wizard(p, vh, cx);
+        }
+        if kind == ModalKind::TaskSummary {
+            return self.render_task_summary_modal(p, vh, cx);
+        }
+        if kind == ModalKind::BusinessBrief {
+            return dinero_view::render_business_brief_modal(self, p, vh, cx);
         }
         if kind == ModalKind::HoursEntry {
             return hours::render_hours_form(self, p, vh, cx);
@@ -6469,6 +6502,12 @@ impl Render for SchwarckApp {
         // Fase P3: Drawer lateral derecho (prioridad 40 sobre popovers e isla)
         if let Some(ref dr) = self.active_drawer {
             root = root.child(deferred(self.render_drawer(dr, p, cx)).with_priority(40));
+        }
+
+        // Ficha flotante de tarea: se abre desde cualquier vista sin saltar a pantalla completa.
+        if let Some(ref tid) = self.task_page {
+            let vw = f32::from(window.viewport_size().width);
+            root = root.child(deferred(self.render_task_detail_modal(tid, p, vw, vh, cx)).with_priority(42));
         }
 
         // Ficha del lead: debajo de sus propios diálogos («Perdido», onboarding) y del `AlertDialog`.
@@ -8373,7 +8412,11 @@ mod create_panel_tests {
         });
         frames(cx);
         // Probar abrir picker con "/" y elegir "table", "bookmark", "video", "toc", "divider", "toggle", "callout", "code", "quote", "todo", "h1".."h3", "bullet", "number"
-        for kind in ["table", "bookmark", "video", "toc", "divider", "toggle", "callout", "code", "quote", "todo", "h1", "h2", "h3", "bullet", "number"] {
+        for kind in [
+            "table", "bookmark", "video", "toc", "divider", "toggle", "callout", "code", "quote", "todo",
+            "h1", "h2", "h3", "bullet", "number",
+            "numbers", "gallery", "goals", "scope", "timeline", "team", "testimonials", "work",
+        ] {
             eprintln!(">>> testing kind={kind}");
             let bid = app.read_with(cx, |a, _| {
                 let pid = a.page_open.as_deref().unwrap();

@@ -560,6 +560,9 @@ pub struct Project {
     /// `logProject`: cambios de estado y tareas borradas (`{ at, kind, text }`), lo último primero.
     #[serde(default, deserialize_with = "de_null_vec", skip_serializing_if = "Vec::is_empty")]
     pub log: Vec<Value>,
+    /// Modo de aviso al portal/APK del cliente: `""` / `manual` | `on_done` | `on_status` | `daily`.
+    #[serde(rename = "notifyMode", default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub notify_mode: String,
     #[serde(rename = "createdAt", default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
     pub created_at: String,
     #[serde(rename = "updatedAt", default, deserialize_with = "de_str")]
@@ -636,6 +639,18 @@ pub struct Task {
     /// Su tarifa; `null` = la del proyecto (o la general).
     #[serde(default, deserialize_with = "de_opt_num")]
     pub rate: Option<f64>,
+    /// Moneda explícita de la tarea (vacía = la del proyecto o la moneda base).
+    #[serde(default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub currency: String,
+    /// Recurrencia: `""` (única/fija) | `daily` | `weekly` | `biweekly` | `monthly`.
+    #[serde(default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub recurrence: String,
+    /// Modo de aviso al portal/APK: `""` / `manual` | `on_done` | `on_status` | `daily`.
+    #[serde(rename = "notifyMode", default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub notify_mode: String,
+    /// Última vez que se envió un aviso de avance al portal del cliente (ISO-8601).
+    #[serde(rename = "lastNotifiedAt", default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub last_notified_at: String,
     #[serde(default, deserialize_with = "de_str")]
     pub description: String,
     #[serde(default, deserialize_with = "de_null_vec")]
@@ -761,6 +776,9 @@ pub struct Expense {
     pub date: String,
     #[serde(default, deserialize_with = "de_str")]
     pub method: String,
+    /// Frecuencia explícita de gasto recurrente: `""` (único) | `weekly` | `monthly` | `quarterly` | `yearly`.
+    #[serde(default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub recurrence: String,
     #[serde(default, deserialize_with = "de_str")]
     pub notes: String,
     #[serde(default)]
@@ -1852,6 +1870,9 @@ pub struct Page {
     pub cover: Value,
     #[serde(default, deserialize_with = "de_bool")]
     pub favorite: bool,
+    /// Fijada en la pantalla de Inicio con vista previa adaptable.
+    #[serde(rename = "pinnedHome", default, deserialize_with = "de_bool")]
+    pub pinned_home: bool,
     /// `Date.now()` al crearla: el orden del árbol.
     #[serde(default, deserialize_with = "de_num")]
     pub order: f64,
@@ -2103,6 +2124,7 @@ pub const HOME_WIDGET_SIZES: &[(&str, &[&str], &str)] = &[
     ("claude", ALL_WIDGET_SIZES, "s"),
     ("spaces", ALL_WIDGET_SIZES, "m"),
     ("backup", ALL_WIDGET_SIZES, "s"),
+    ("pinned_pages", ALL_WIDGET_SIZES, "m"),
     ("health", ALL_WIDGET_SIZES, "s"),
 ];
 

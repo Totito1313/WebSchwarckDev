@@ -7,7 +7,7 @@ use crate::{ConfirmDelete, SchwarckApp, Section};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     Anchor, AnchoredPositionMode, AnyElement, AppContext, Bounds, ClickEvent, ClipboardItem, Context, Div, DragMoveEvent, ElementId,
-    FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, Stateful,
+    FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Window, anchored, deferred, div, point, px, relative, size,
 };
 use schwarck_core::editor::uid;
@@ -1427,14 +1427,15 @@ fn toolbar(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<SchwarckApp
         &app.tabs_reg,
         "tasks-view-seg",
         vec![
+            SegmentedItem::new("overview", "Resumen").icon(IconName::LayoutHeaderCellsLarge),
             SegmentedItem::new("board", "Tablero").icon(IconName::LayoutColumns),
             SegmentedItem::new("list", "Lista").icon(IconName::ListUl),
         ],
-        if app.tasks_kanban { "board" } else { "list" },
+        app.tasks_view,
         p,
     )
     .on_pick(crate::shared::cb1(cx, |this, k: &'static str, _w, cx| {
-        this.set_tasks_view(k == "board", cx);
+        this.set_tasks_mode(k, cx);
     }));
 
     Toolbar::new("tk-top-toolbar")
@@ -1445,11 +1446,9 @@ fn toolbar(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<SchwarckApp
         .into_any_element()
 }
 
-/// `Tareas`: la cabecera, la barra y el tablero o la lista; una tarea abierta ocupa la pantalla.
+/// `Tareas`: cabecera, barra y vista `Resumen | Tablero | Lista`.
+/// El detalle de una tarea se abre como ventana flotante (`task_modal::render_task_detail_modal`).
 pub fn render_tasks(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
-    if let Some(id) = app.task_page.clone() {
-        return crate::task_page::render_task_page(app, &id, p, cx);
-    }
     let w = app.work();
     let q = app.in_ventas_search.read(cx).value().to_string();
     let tasks = visible_tasks(&w, &app.tasks_project, &q, app.tasks_hide_done);
@@ -1459,19 +1458,21 @@ pub fn render_tasks(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
         "{pending} sin terminar en todos los proyectos{}",
         if filtering && !w.tasks.is_empty() { format!(" · se ven {} de {}", tasks.len(), w.tasks.len()) } else { String::new() }
     );
+    let summary_btn = hero_button_md("tk-summary", Some(IconName::PaperPlane), "Resumen del día", BtnVariant::Secondary, p)
+        .on_click(cx.listener(|this, _ev, _w, cx| this.open_task_summary("today", None, cx)));
     let new_btn = hero_button_md("tk-new", Some(IconName::Plus), "Nueva tarea", BtnVariant::Primary, p)
-        .on_click(cx.listener(|this, _ev, _w, cx| this.add_task("todo", cx)));
+        .on_click(cx.listener(|this, _ev, w, cx| this.open_task_wizard(None, "todo", w, cx)));
     let mut page = div()
         .w_full()
         .flex()
         .flex_col()
         .gap_token(Space::Xl)
-        .child(PageHeader::new("Tareas", p).eyebrow("TRABAJO").description(subtitle).action(new_btn))
+        .child(PageHeader::new("Tareas", p).eyebrow("TRABAJO").description(subtitle).action(summary_btn).action(new_btn))
         .child(toolbar(app, &w, p, cx));
 
     if w.tasks.is_empty() {
         let action = hero_button_md("tk-empty-new", None, "Nueva tarea", BtnVariant::Primary, p)
-            .on_click(cx.listener(|this, _ev, _w, cx| this.add_task("todo", cx)))
+            .on_click(cx.listener(|this, _ev, w, cx| this.open_task_wizard(None, "todo", w, cx)))
             .into_any_element();
         return page
             .child(empty_box(
@@ -1483,7 +1484,9 @@ pub fn render_tasks(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
             .into_any_element();
     }
 
-    if app.tasks_kanban {
+    if app.tasks_view == "overview" {
+        page = page.child(render_overview(app, &w, &tasks, p, cx));
+    } else if app.tasks_kanban {
         let picked = tasks.iter().filter(|t| app.selected_ids.contains(&t.id)).count();
         let empty = tasks.is_empty();
         page = page.child(render_board(app, &w, &tasks, p, cx));
@@ -1509,6 +1512,147 @@ pub fn render_tasks(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
         page = page.child(point_menu(app.context_menu_seq, at, rows, p));
     }
     page.into_any_element()
+}
+
+/// Vista «Resumen» (overview) de Tareas: KPIs, distribución, previsualizaciones activas y proyectos.
+fn render_overview(app: &SchwarckApp, w: &Work, tasks: &[&Task], p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let today = today_iso();
+    let doing: Vec<&Task> = tasks.iter().copied().filter(|t| t.status == "doing").collect();
+    let review: Vec<&Task> = tasks.iter().copied().filter(|t| t.status == "review").collect();
+    let todo: Vec<&Task> = tasks.iter().copied().filter(|t| t.status == "todo").collect();
+    let req: Vec<&Task> = tasks.iter().copied().filter(|t| t.status == "request").collect();
+    let done: Vec<&Task> = w.tasks.iter().filter(|t| t.parent_id.is_empty() && t.status == "done").collect();
+    let overdue_n = tasks.iter().filter(|t| t.status != "done" && !t.due_date.is_empty() && t.due_date.as_str() < today.as_str()).count();
+    let due_today_n = tasks.iter().filter(|t| t.status != "done" && t.due_date == today).count();
+    let today_mins: f64 = w.time.iter().filter(|e| !e.running && e.date == today).map(|e| e.minutes.max(0.0)).sum();
+    let open_val: f64 = tasks.iter().filter(|t| t.status != "done").map(|t| w.task_value(t)).sum();
+
+    let kpis = rich_grid(
+        if app.view_w >= 1024.0 { 4 } else { 2 },
+        vec![
+            Stat::new("En curso", doing.len().to_string(), p).icon(IconName::CirclePlay).tone(Tone::Accent).hint(format!("{} en revisión", review.len())).into_any_element(),
+            Stat::new("Hoy y vencidas", (due_today_n + overdue_n).to_string(), p).icon(IconName::Calendar).tone(if overdue_n > 0 { Tone::Danger } else { Tone::Default }).hint(if overdue_n > 0 { format!("{overdue_n} atrasadas") } else { "Al día".into() }).into_any_element(),
+            Stat::new("Horas hoy", duration_text(today_mins), p).icon(IconName::Clock).hint("En todas las tareas").into_any_element(),
+            Stat::new("Valor en curso", money(open_val, &w.currency), p).icon(IconName::CircleDollar).hint(format!("{} por hacer", todo.len())).into_any_element(),
+        ],
+    );
+
+    let total_all = req.len() + todo.len() + doing.len() + review.len() + done.len();
+    let dist = panel(
+        "Estado del trabajo",
+        Some(format!("{total_all} tareas registradas")),
+        None,
+        status_breakdown_bar(
+            vec![
+                ("Solicitud", req.len(), p.accent.opacity(0.6)),
+                ("Por hacer", todo.len(), p.muted),
+                ("En curso", doing.len(), p.accent),
+                ("Revisión", review.len(), p.warning),
+                ("Hecho", done.len(), p.success),
+            ],
+            total_all,
+            p,
+        ),
+        p,
+    );
+
+    let mut focus: Vec<&Task> = tasks.iter().copied().filter(|t| t.status != "done").collect();
+    focus.sort_by_key(|t| {
+        let overdue = !t.due_date.is_empty() && t.due_date.as_str() < today.as_str();
+        (t.status != "doing", !overdue, t.status != "review", -prio_rank(&t.priority))
+    });
+    let card_of = |t: &Task, cx: &mut Context<SchwarckApp>| -> AnyElement {
+        let tid = t.id.clone();
+        let tid_tm = t.id.clone();
+        let tid_nt = t.id.clone();
+        let running = app.task_timing(&t.id);
+        let key = w.task_key(t);
+        let proj = (!t.project_id.is_empty()).then(|| w.project_name(&t.project_id)).filter(|s| !s.is_empty()).map(SharedString::from);
+        let excerpt = (!t.description.trim().is_empty()).then(|| SharedString::from(t.description.lines().next().unwrap_or("").trim().chars().take(110).collect::<String>()));
+        let mut badges = vec![
+            hero_chip_sized(task_status_label(&t.status).to_string(), status_tone(&t.status), ChipVariant::Soft, ChipSize::Sm, None, false, p).into_any_element(),
+        ];
+        if !t.priority.is_empty() {
+            badges.push(hero_chip_sized(priority_label(&t.priority).to_string(), prio_tone(&t.priority), ChipVariant::Soft, ChipSize::Sm, None, false, p).into_any_element());
+        }
+        if !t.recurrence.is_empty() {
+            badges.push(hero_chip_sized(work::recurrence_label(&t.recurrence), Tone::Default, ChipVariant::Soft, ChipSize::Sm, Some(IconName::ArrowsRotateRight), false, p).into_any_element());
+        }
+        let mins = w.task_minutes(&t.id);
+        let val = w.task_value(t);
+        let val_txt = (val > 0.0).then(|| SharedString::from(money(val, &w.task_currency(t))));
+        let chk_txt = (!t.checklist.is_empty()).then(|| SharedString::from(format!("{}/{}", t.checklist.iter().filter(|c| c.done).count(), t.checklist.len())));
+        let due_txt = (!t.due_date.is_empty()).then(|| (SharedString::from(short_date_es(&t.due_date)), t.status != "done" && t.due_date.as_str() < today.as_str()));
+        let actions = inline_row(
+            Space::Xs,
+            vec![
+                compact_icon_btn(ElementId::Name(format!("tk-ov-nt-{}", t.id).into()), IconName::Bell, false, false, p)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.notify_task_portal(&tid_nt, false, cx)))
+                    .into_any_element(),
+                compact_icon_btn(ElementId::Name(format!("tk-ov-tm-{}", t.id).into()), if running { IconName::Pause } else { IconName::Play }, false, false, p)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_task_timer(&tid_tm, cx)))
+                    .into_any_element(),
+            ],
+        )
+        .into_any_element();
+        task_preview_card(
+            ElementId::Name(format!("tk-ov-{}", t.id).into()),
+            if key.is_empty() { "TAR".into() } else { SharedString::from(key) },
+            title_of(t),
+            proj,
+            excerpt,
+            badges,
+            duration_text(mins),
+            val_txt,
+            chk_txt,
+            due_txt,
+            running,
+            actions,
+            p,
+        )
+        .on_click(cx.listener(move |this, _ev, _w, cx| this.open_task_page(&tid, cx)))
+        .into_any_element()
+    };
+    let cards: Vec<AnyElement> = focus.into_iter().take(9).map(|t| card_of(t, cx)).collect();
+    let focus_body: AnyElement = if cards.is_empty() {
+        empty_state(IconName::CircleCheck, "Todo completado", "No quedan tareas abiertas con estos filtros.", None, p).into_any_element()
+    } else {
+        rich_grid(if app.view_w >= 1120.0 { 3 } else if app.view_w >= 720.0 { 2 } else { 1 }, cards).into_any_element()
+    };
+    let focus_panel = panel("Prioritarias y en curso", Some("Toca una tarjeta para abrir su ficha flotante".into()), None, focus_body, p);
+
+    let proj_rows: Vec<AnyElement> = app
+        .snapshot
+        .projects
+        .iter()
+        .filter(|pr| pr.status != "completed")
+        .take(6)
+        .map(|pr| {
+            let pid = pr.id.clone();
+            let s = w.project_stats(pr);
+            let cust = w.customer_of(pr).map(|c| c.name.clone()).unwrap_or_else(|| "Sin cliente".into());
+            let pct = if !s.tasks.is_empty() { s.done.len() as f32 / s.tasks.len() as f32 } else { 0.0 };
+            project_summary_row(
+                ElementId::Name(format!("tk-ov-pr-{}", pr.id).into()),
+                pr.name.clone(),
+                format!("{cust} · {}", work::notify_mode_label(&pr.notify_mode)),
+                pct,
+                duration_text(s.minutes),
+                format!("{}/{} tareas", s.done.len(), s.tasks.len()),
+                p,
+            )
+            .on_click(cx.listener(move |this, _ev, _w, cx| this.open_project(&pid, cx)))
+            .into_any_element()
+        })
+        .collect();
+    let mut sections = vec![kpis.into_any_element(), dist.into_any_element(), focus_panel.into_any_element()];
+    if !proj_rows.is_empty() {
+        let proj_panel = panel("Proyectos activos", Some("Progreso conectado con tareas y horas".into()), None, rich_grid(if app.view_w >= 900.0 { 2 } else { 1 }, proj_rows), p);
+        sections.push(proj_panel.into_any_element());
+    }
+    vstack(Space::L, sections).into_any_element()
 }
 
 /// La `ActionBar` de la pantalla: en el tablero, «Todas» si faltan por marcar; las acciones con
@@ -1682,18 +1826,25 @@ impl SchwarckApp {
         cx.notify();
     }
 
-    /// Tablero o lista (`localStorage['negocio-tareas-vista']`).
-    pub fn set_tasks_view(&mut self, kanban: bool, cx: &mut Context<Self>) {
-        if self.tasks_kanban == kanban {
+    /// Resumen, tablero o lista (`localStorage['negocio-tareas-vista']`).
+    pub fn set_tasks_mode(&mut self, mode: &'static str, cx: &mut Context<Self>) {
+        let m = match mode { "board" => "board", "list" => "list", _ => "overview" };
+        if self.tasks_view == m {
             return;
         }
-        self.tasks_kanban = kanban;
-        let _ = self.db.set_meta(VIEW_META, if kanban { "board" } else { "list" });
+        self.tasks_view = m;
+        self.tasks_kanban = m == "board";
+        let _ = self.db.set_meta(VIEW_META, m);
         self.selected_ids.clear();
         self.tasks_menu = None;
         self.tasks_sub = None;
         self.menu.close();
         cx.notify();
+    }
+
+    /// Tablero o lista (`localStorage['negocio-tareas-vista']`).
+    pub fn set_tasks_view(&mut self, kanban: bool, cx: &mut Context<Self>) {
+        self.set_tasks_mode(if kanban { "board" } else { "list" }, cx);
     }
 
     /// Tocar una cabecera: de menor a mayor y, otra vez, al revés.

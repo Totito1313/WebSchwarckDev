@@ -299,7 +299,7 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
             crumb("tk-back", p)
                 .flex_none()
                 .child(icon(IconName::ArrowLeft, 16.0, p.muted))
-                .child("Tareas")
+                .child("Volver")
                 .on_click(cx.listener(|this, _ev, _w, cx| this.close_task_page(cx))),
         );
     if !t.project_id.is_empty() {
@@ -599,7 +599,28 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
     if crate::tasks::is_overdue(t, &schwarck_core::models::today_iso()) {
         details = details.child(div().mt(px(-8.0)).text_xs().text_color(p.danger).child(format!("Venció el {}.", short_date_es(&t.due_date))));
     }
+    let tid_rec = t.id.clone();
+    let cur_rec = match t.recurrence.as_str() { "daily" => "daily", "weekly" => "weekly", "biweekly" => "biweekly", "monthly" => "monthly", _ => "" };
+    let rec_seg = Segmented::new(
+        &app.tabs_reg,
+        "tk-rec-seg",
+        vec![
+            SegmentedItem::new("", "Única"),
+            SegmentedItem::new("daily", "Diaria"),
+            SegmentedItem::new("weekly", "Semanal"),
+            SegmentedItem::new("monthly", "Mensual"),
+        ],
+        if cur_rec == "biweekly" { "weekly" } else { cur_rec },
+        p,
+    )
+    .full_width(true)
+    .on_pick(crate::shared::cb1(cx, move |this, k: &'static str, _w, cx| {
+        this.save_task_with(&tid_rec, cx, |t| t.recurrence = k.into());
+    }));
+    let eq_val = if is_fixed(t) { t.value } else { w.task_rate(t) };
+    let eqs = schwarck_core::work::currency_equivalents(eq_val, &cur, app.bcv_rate);
     details = details
+        .child(hero_text_field(Some("Repetición".into()), false, None, None, rec_seg, p))
         .child(separator_h(p))
         .child(amount_field(app, &app.task_in.value, format!("Valor fijo ({cur})"), "Si tiene valor, se cobra por él y sus horas no suman dinero.", p))
         .child(amount_field(
@@ -608,7 +629,8 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
             format!("Tarifa por hora ({cur})"),
             if is_fixed(t) { "No cuenta: tiene valor fijo." } else { "Vacía: la del proyecto o la de Ajustes." },
             p,
-        ));
+        ))
+        .when(!eqs.is_empty(), |d| d.child(conversion_strip(eqs, p)));
     let details = panel("Detalles", None, None, details, p);
 
     // «Tiempo»: lo registrado, lo que vale y las cinco últimas entradas.
@@ -720,7 +742,33 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
         );
     let more = panel("Más", None, None, more, p);
 
-    let aside = div().flex().min_w(px(0.0)).flex_col().gap_token(Space::L).child(details).child(time).child(more);
+    let tid_nm = t.id.clone();
+    let tid_send = t.id.clone();
+    let cur_nm = match t.notify_mode.as_str() { "on_done" => "on_done", "on_status" => "on_status", "daily" => "daily", _ => "manual" };
+    let nm_seg = Segmented::new(
+        &app.tabs_reg,
+        "tk-nm-seg",
+        vec![
+            SegmentedItem::new("manual", "Manual"),
+            SegmentedItem::new("on_done", "Al cerrar"),
+            SegmentedItem::new("on_status", "Cambios"),
+            SegmentedItem::new("daily", "Diario"),
+        ],
+        cur_nm,
+        p,
+    )
+    .full_width(true)
+    .on_pick(crate::shared::cb1(cx, move |this, k: &'static str, _w, cx| {
+        this.save_task_with(&tid_nm, cx, |t| t.notify_mode = if k == "manual" { String::new() } else { k.into() });
+    }))
+    .into_any_element();
+    let last_sent = (!t.last_notified_at.is_empty()).then(|| SharedString::from(format!("Último aviso: {}", activity_when_es(&t.last_notified_at))));
+    let send_btn = hero_button_icon("tk-portal-send", IconName::PaperPlane, "Enviar avance", BtnVariant::Secondary, p)
+        .on_click(cx.listener(move |this, _ev, _w, cx| this.notify_task_portal(&tid_send, false, cx)))
+        .into_any_element();
+    let notify_panel = panel("Portal del cliente", None, None, portal_notify_box(last_sent, nm_seg, send_btn, p), p);
+
+    let aside = div().flex().min_w(px(0.0)).flex_col().gap_token(Space::L).child(details).child(notify_panel).child(time).child(more);
     let grid = if lg {
         div().w_full().flex().items_start().gap_token(Space::Xl).child(left.flex_1()).child(aside.w(px(340.0)).flex_none())
     } else {
@@ -871,6 +919,7 @@ impl SchwarckApp {
         let _ = self.db.set_task_status(id, status);
         self.refresh_data();
         self.push_toast(format!("{key} → {}", task_status_label(status)), Tone::Default, cx);
+        self.on_task_status_changed(id, &current, status, cx);
     }
 
     /// «Marcar hecha»: `toast.success('WEB-3 hecha')`.

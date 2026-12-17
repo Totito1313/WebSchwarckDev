@@ -603,6 +603,10 @@ pub fn render_hours(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
     let header = PageHeader::new("Horas", p)
         .eyebrow("Trabajo")
         .description("El temporizador y lo registrado a mano. «Facturar horas» está en cada proyecto.")
+        .action(
+            hero_button_md("hr-wa-sum", Some(IconName::PaperPlane), "Resumen del día", BtnVariant::Secondary, p)
+                .on_click(cx.listener(|this, _ev, _w, cx| this.open_task_summary("today", None, cx))),
+        )
         .action(hours_copy_menu(app, &today, p, cx))
         .action(
             hero_button_md("hr-add", Some(IconName::Plus), "Registrar a mano", BtnVariant::Primary, p)

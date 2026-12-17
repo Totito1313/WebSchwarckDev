@@ -125,10 +125,13 @@ pub fn render_cobros(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
         p,
         cx,
     );
+    let brief_btn = hero_button_md("cobros-brief", Some(IconName::Sparkles), "Estado de negocio", BtnVariant::Primary, p)
+        .on_click(cx.listener(|this, _ev, _w, cx| this.open_business_brief(cx)));
     let header = PageHeader::new("Cobros", p)
         .eyebrow("DINERO")
-        .description("Lo que te deben y lo que ya entró. Cada pago cuenta con su tasa del día.")
-        .action(close_btn);
+        .description("Lo que te deben, lo que viene en camino desde Ventas y lo que ya entró. Cada pago cuenta con su tasa del día.")
+        .action(close_btn)
+        .action(brief_btn);
 
     // «Cobrado y facturado»: `ComposedChart` de barras con «Este mes» y «Este año» arriba.
     let labels: Vec<String> = months.iter().map(|m| m.label.clone()).collect();
@@ -205,12 +208,14 @@ pub fn render_cobros(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
         history_table(&history, customers, p, cx)
     };
 
+    let month_spent = dinero::spent(&app.snapshot.expenses, &dinero::period_range("month", &today).range).sum;
     div()
         .w_full()
         .flex()
         .flex_col()
         .gap_token(Space::Xl)
         .child(header)
+        .child(sales_linkage_section(app, &today, month.sum, month_spent, p, cx))
         .child(charts_row(app, chart_card, donut_card))
         .when_some(by_space(app, &today, p, cx), |d, panel| d.child(panel))
         .child(div().flex().flex_col().gap_token(Space::L).child(tabs).child(body))
@@ -534,6 +539,7 @@ pub fn render_gastos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
     let page = page
         .child(charts_row(app, chart_card, donut_card))
         .when_some(budget_card(app, &today, p), |d, card| d.child(card))
+        .when_some(explicit_recurring_card(app, p, cx), |d, card| d.child(card))
         .when_some(recurring_card(app, &today, &q, p, cx), |d, card| d.child(card));
 
     if data.months.is_empty() {
@@ -901,8 +907,262 @@ pub fn action_bar(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
 
 /* ── Lo que hace la pantalla ───────────────────────────────────────────── */
 
+/// Enlace de Dinero con Ventas: ingresos en camino (facturas, vencidas, cotizaciones y propuestas)
+/// y proyección neta descontando gastos recurrentes mensuales.
+fn sales_linkage_section(app: &SchwarckApp, today: &str, collected_month: f64, spent_month: f64, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let link = dinero::sales_linkage(&app.snapshot.docs, &app.snapshot.expenses, today);
+    let proj = link.projected_net(collected_month, spent_month);
+    let kpis = rich_grid(
+        if app.view_w >= 1024.0 { 4 } else { 2 },
+        vec![
+            Stat::new("En camino (facturas)", fmt(link.incoming_sum), p)
+                .icon(IconName::Receipt)
+                .tone(Tone::Accent)
+                .hint(format!("{} al día por cobrar", link.incoming_invoices.len()))
+                .into_any_element(),
+            Stat::new("Vencidas / reposición", fmt(link.overdue_sum), p)
+                .icon(IconName::TriangleExclamation)
+                .tone(if link.overdue_sum > 0.0 { Tone::Danger } else { Tone::Success })
+                .hint(format!("{} por reclamar", link.overdue_invoices.len()))
+                .into_any_element(),
+            Stat::new("Aceptadas por facturar", fmt(link.accepted_sum), p)
+                .icon(IconName::CircleCheck)
+                .tone(Tone::Success)
+                .hint(format!("{} cotiz./propuestas firmadas", link.accepted_docs.len()))
+                .into_any_element(),
+            Stat::new("Propuestas en camino", fmt(link.pending_sum), p)
+                .icon(IconName::PaperPlane)
+                .hint(format!("{} enviadas sin respuesta", link.pending_docs.len()))
+                .into_any_element(),
+        ],
+    );
+    let mut pipeline_rows: Vec<AnyElement> = Vec::new();
+    for (i, d) in link.accepted_docs.iter().chain(link.pending_docs.iter()).take(5).enumerate() {
+        let did = d.id.clone();
+        let accepted = matches!(d.status.as_str(), "accepted" | "signed");
+        let who = d
+            .customer
+            .as_ref()
+            .map(|c| c.name.trim())
+            .filter(|s| !s.is_empty())
+            .or_else(|| app.snapshot.customers.iter().find(|c| c.id == d.customer_id).map(|c| c.name.trim()).filter(|s| !s.is_empty()))
+            .unwrap_or("Sin cliente");
+        let kind_lbl = if d.doc_type == "proposal" { "Propuesta" } else { "Cotización" };
+        let title = if d.number.is_empty() { kind_lbl.to_string() } else { format!("{} · {kind_lbl}", d.number) };
+        let badge = hero_chip_sized(
+            if accepted { "Aceptada" } else { "Enviada" },
+            if accepted { Tone::Success } else { Tone::Accent },
+            ChipVariant::Soft,
+            ChipSize::Sm,
+            None,
+            false,
+            p,
+        )
+        .into_any_element();
+        pipeline_rows.push(
+            linked_doc_row(
+                ElementId::Name(format!("cb-pipe-{i}").into()),
+                if d.doc_type == "proposal" { IconName::PaperPlane } else { IconName::FileText },
+                if accepted { p.success } else { p.accent },
+                title,
+                who.to_string(),
+                money(d.totals().total, if d.currency.is_empty() { BASE_CURRENCY } else { &d.currency }),
+                badge,
+                p,
+            )
+            .on_click(cx.listener(move |this, _ev, _w, cx| this.open_doc(&did, cx)))
+            .into_any_element(),
+        );
+    }
+    let pipe_body: AnyElement = if pipeline_rows.is_empty() {
+        muted_text("No hay cotizaciones ni propuestas enviadas o aceptadas pendientes.", p).into_any_element()
+    } else {
+        vstack(Space::Xs, pipeline_rows).into_any_element()
+    };
+    let pipe_panel = panel("Pipeline desde Ventas", Some("Propuestas y cotizaciones con ingreso potencial".into()), None, pipe_body, p);
+
+    let proj_rows = wizard_review_card(
+        vec![
+            ("Cobrado este mes".into(), fmt(collected_month)),
+            ("Facturas en camino + vencidas".into(), format!("+ {}", fmt(link.incoming_sum + link.overdue_sum))),
+            ("Gastado este mes".into(), format!("− {}", fmt(spent_month))),
+            (format!("Recurrentes mensuales ({})", link.recurring_count), format!("− {}", fmt(link.recurring_monthly))),
+            ("Flujo neto proyectado".into(), fmt(proj)),
+        ],
+        p,
+    );
+    let rec_btn = hero_button_icon("cb-go-gastos", IconName::ArrowsRotateRight, "Ver recurrentes", BtnVariant::Secondary, p)
+        .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(crate::Section::Gastos, cx)))
+        .into_any_element();
+    let proj_panel = panel(
+        "Flujo neto proyectado",
+        Some(if proj >= 0.0 { "Balance positivo estimado".into() } else { "Déficit estimado — revisa vencidas".into() }),
+        Some(rec_btn),
+        vstack(Space::M, vec![proj_rows.into_any_element()]),
+        p,
+    );
+    let pair = rich_grid(if app.view_w >= 960.0 { 2 } else { 1 }, vec![pipe_panel.into_any_element(), proj_panel.into_any_element()]);
+    vstack(Space::M, vec![kpis.into_any_element(), pair.into_any_element()]).into_any_element()
+}
+
+/// Tarjeta de gastos explícitamente marcados como recurrentes (suscripciones, mantenimiento, hosting…).
+fn explicit_recurring_card(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Option<AnyElement> {
+    let list = dinero::recurring_expenses(&app.snapshot.expenses);
+    if list.is_empty() {
+        return None;
+    }
+    let monthly = dinero::monthly_recurring_total(&app.snapshot.expenses);
+    let rows: Vec<AnyElement> = list
+        .iter()
+        .take(10)
+        .map(|e| {
+            let cur = if e.currency.is_empty() { BASE_CURRENCY } else { e.currency.as_str() };
+            let one = vec![e.id.clone()];
+            let sub = format!("{} · último el {}", dinero::recurrence_label(&e.recurrence), short_date_es(&e.date));
+            let btn = hero_button(ElementId::Name(format!("gs-exrec-{}", e.id).into()), "Apuntar hoy", BtnVariant::Ghost, p)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.expenses_log_again(&one, cx)))
+                .into_any_element();
+            linked_doc_row(
+                ElementId::Name(format!("gs-exrec-row-{}", e.id).into()),
+                IconName::ArrowsRotateRight,
+                p.accent,
+                e.title.clone(),
+                sub,
+                money(e.amount, cur),
+                btn,
+                p,
+            )
+            .into_any_element()
+        })
+        .collect();
+    let desc = format!("{} activos · compromiso estimado {}/mes", list.len(), fmt(monthly));
+    Some(panel("Pagos y gastos recurrentes", Some(desc), None, vstack(Space::Xs, rows), p).into_any_element())
+}
+
+/// Modal flotante «Estado de negocio»: brief ejecutivo con copiar, WhatsApp, correo y PDF.
+pub fn render_business_brief_modal(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<SchwarckApp>) -> gpui::Stateful<Div> {
+    let today = today_iso();
+    let raw_name = schwarck_core::negocio::text(&app.biz, "name");
+    let studio = if raw_name.trim().is_empty() { "Schwarck".to_string() } else { raw_name.trim().to_string() };
+    let brief = dinero::business_brief_text(&app.snapshot.docs, &app.snapshot.expenses, &app.snapshot.customers, &today, app.bcv_rate, &studio);
+    let month_r = dinero::period_range("month", &today).range;
+    let col = dinero::collected(&app.snapshot.docs, &month_r).sum;
+    let sp = dinero::spent(&app.snapshot.expenses, &month_r).sum;
+    let link = dinero::sales_linkage(&app.snapshot.docs, &app.snapshot.expenses, &today);
+    let kpis = rich_grid(
+        3,
+        vec![
+            Stat::new("Neto del mes", fmt(col - sp), p).tone(if col >= sp { Tone::Success } else { Tone::Danger }).into_any_element(),
+            Stat::new("En camino", fmt(link.incoming_sum + link.overdue_sum), p).tone(Tone::Accent).into_any_element(),
+            Stat::new("Recurrentes / mes", fmt(link.recurring_monthly), p).into_any_element(),
+        ],
+    );
+    let b_copy = brief.clone();
+    let b_wa = brief.clone();
+    let b_mail = brief.clone();
+    let subj = format!("Estado de negocio — {studio} ({today})");
+    let footer = modal_footer_row(
+        vec![
+            hero_button_md("bb-pdf", Some(IconName::Printer), "Exportar PDF", BtnVariant::Secondary, p)
+                .on_click(cx.listener(|this, _ev, _w, cx| this.export_business_brief_pdf(cx)))
+                .into_any_element(),
+        ],
+        vec![
+            hero_button_md("bb-mail", Some(IconName::Envelope), "Correo", BtnVariant::Secondary, p)
+                .on_click(move |_ev, _w, cx| {
+                    cx.open_url(&format!("mailto:?subject={}&body={}", schwarck_core::work::urlencode(&subj), schwarck_core::work::urlencode(&b_mail)));
+                })
+                .into_any_element(),
+            hero_button_md("bb-wa", Some(IconName::Comment), "WhatsApp", BtnVariant::Secondary, p)
+                .on_click(move |_ev, _w, cx| {
+                    cx.open_url(&format!("https://wa.me/?text={}", schwarck_core::work::urlencode(&b_wa)));
+                })
+                .into_any_element(),
+            hero_button_md("bb-copy", Some(IconName::Copy), "Copiar", BtnVariant::Primary, p)
+                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                    this.copy_text_toast(b_copy.clone(), "Estado de negocio copiado", cx);
+                }))
+                .into_any_element(),
+        ],
+    );
+    floating_sheet_modal(
+        "business-brief-modal",
+        app.brief_seq.wrapping_add(900),
+        660.0,
+        (vh - 210.0).clamp(320.0, 560.0),
+        Some("DINERO · INFORME EJECUTIVO".into()),
+        "Estado de negocio",
+        Some(format!("Corte al {today} · Tasa BCV: {:.2} Bs/USD", app.bcv_rate).into()),
+        None,
+        vstack(Space::M, vec![kpis.into_any_element(), summary_preview_box("bb-prev", brief, 320.0, p).into_any_element()]).into_any_element(),
+        Some(footer.into_any_element()),
+        crate::shared::cb0(cx, |this, _w, cx| this.close_modal(cx)),
+        p,
+    )
+}
+
 impl SchwarckApp {
-    /// «Cierre del mes» (Cobros y el buscador): horas, facturado, cobrado, gastado y lo que queda
+    pub fn open_business_brief(&mut self, cx: &mut Context<Self>) {
+        self.close_floating_menus(cx);
+        self.brief_seq += 1;
+        self.active_modal = Some(ModalKind::BusinessBrief);
+        cx.notify();
+    }
+
+    pub fn export_business_brief_pdf(&mut self, cx: &mut Context<Self>) {
+        let today = today_iso();
+        let raw_name = schwarck_core::negocio::text(&self.biz, "name");
+        let studio = if raw_name.trim().is_empty() { "Schwarck".to_string() } else { raw_name.trim().to_string() };
+        let brief = dinero::business_brief_text(&self.snapshot.docs, &self.snapshot.expenses, &self.snapshot.customers, &today, self.bcv_rate, &studio);
+        let link = dinero::sales_linkage(&self.snapshot.docs, &self.snapshot.expenses, &today);
+        let month_r = dinero::period_range("month", &today).range;
+        let col = dinero::collected(&self.snapshot.docs, &month_r).sum;
+        let sp = dinero::spent(&self.snapshot.expenses, &month_r).sum;
+        let mut doc = DocRecord {
+            id: format!("brief-{today}"),
+            doc_type: "proposal".into(),
+            number: format!("EST-{today}"),
+            title: format!("Estado de negocio — {studio}"),
+            status: "draft".into(),
+            currency: BASE_CURRENCY.into(),
+            issue_date: today.clone(),
+            ..Default::default()
+        };
+        doc.extra.insert(
+            "blocks".into(),
+            serde_json::json!([
+                {
+                    "id": "b-kpi",
+                    "kind": "numbers",
+                    "title": "Resumen ejecutivo",
+                    "items": [
+                        { "id": "k1", "value": fmt(col), "label": "Cobrado este mes", "note": "" },
+                        { "id": "k2", "value": fmt(sp), "label": "Gastado este mes", "note": "" },
+                        { "id": "k3", "value": fmt(link.incoming_sum + link.overdue_sum), "label": "Por cobrar", "note": "" }
+                    ]
+                },
+                {
+                    "id": "b-body",
+                    "kind": "intro",
+                    "title": "Detalle del periodo",
+                    "body": brief
+                }
+            ]),
+        );
+        let brand = self.pdf_brand();
+        let dir = self.pdf_dir();
+        match schwarck_pdf::export_doc_pdf_to_dir_branded(&dir, &doc, None, &brand) {
+            Ok(path) => {
+                let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or("estado-de-negocio.pdf").to_string();
+                self.push_toast(format!("PDF guardado: {fname}"), Tone::Success, cx);
+                cx.open_url(&crate::pages_view::file_url(&path));
+            }
+            Err(e) => self.push_toast(format!("No se pudo exportar el PDF: {e}"), Tone::Danger, cx),
+        }
+    }
+
+/// «Cierre del mes» (Cobros y el buscador): horas, facturado, cobrado, gastado y lo que queda
     /// del mes (`offset` 0 = este, -1 = el pasado) en texto para pegar; con «Todos», por espacio.
     pub fn copy_month_close(&mut self, offset: i32, cx: &mut Context<Self>) {
         let today = today_iso();
@@ -1034,6 +1294,7 @@ impl SchwarckApp {
                 v.insert("vendor", vendor.map(|x| x.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| e.vendor.clone()));
                 v.insert("domain", vendor.map(|x| x.domain.clone()).unwrap_or_default());
                 v.insert("method", e.method.clone());
+                v.insert("recurrence", e.recurrence.clone());
                 v.insert("notes", e.notes.clone());
                 v.insert("receipt", if e.receipt.is_object() { e.receipt.to_string() } else { String::new() });
             }
@@ -1081,6 +1342,7 @@ impl SchwarckApp {
         x.date = Some(text("date")).filter(|d| !d.is_empty()).unwrap_or_else(forms::local_today);
         x.category_id = clean_cat;
         x.method = text("method").chars().take(60).collect();
+        x.recurrence = dinero::recurrence_from_label(&text("recurrence")).into();
         x.notes = text("notes").chars().take(2000).collect();
         x.vendor = vendor_name;
         x.vendor_id = vendor_id;

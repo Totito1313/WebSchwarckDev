@@ -693,6 +693,7 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
                 FieldSpec::new("vendor", "Proveedor", Combo(Options::Vendors)).ph("Figma"),
                 FieldSpec::new("domain", "Web del proveedor", Text).ph("figma.com").desc("Con ella se ve su logo."),
                 FieldSpec::new("method", "Forma de pago", Text).ph("Tarjeta, Zelle, efectivo…"),
+                FieldSpec::new("recurrence", "Repetición", Select(Options::Static(&schwarck_core::dinero::EXPENSE_RECURRENCE))).desc("Suscripciones, hosting, mantenimiento…"),
                 FieldSpec::new("receipt", "Recibo", Receipt),
                 FieldSpec::new("notes", "Notas", Area(2)).full(),
             ]);
@@ -894,6 +895,8 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
         | ModalKind::NewPayTemplate
         | ModalKind::LibEdit
         | ModalKind::PayEdit
+        | ModalKind::TaskSummary
+        | ModalKind::BusinessBrief
         | ModalKind::NewPost => base("", "", 560.0, vec![]),
     }
 }
@@ -1114,7 +1117,7 @@ mod tests {
         v.insert("currency", "USD".to_string());
         let spec = form_spec(ModalKind::NewExpense, false, &v);
         let keys: Vec<&str> = spec.fields.iter().map(|f| f.key).collect();
-        assert_eq!(keys, vec!["title", "amount", "currency", "date", "category", "vendor", "domain", "method", "receipt", "notes"]);
+        assert_eq!(keys, vec!["title", "amount", "currency", "date", "category", "vendor", "domain", "method", "recurrence", "receipt", "notes"]);
         assert_eq!((spec.title.as_ref(), spec.submit.as_ref()), ("Nuevo gasto", "Guardar gasto"));
         assert!(!spec.inline_errors && spec.delete.is_none());
         assert_eq!(spec.fields[5].kind, FieldKind::Combo(Options::Vendors));

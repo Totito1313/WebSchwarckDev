@@ -107,7 +107,17 @@ fn photo(app: &SchwarckApp, name: &str, a: [u8; 3], b: [u8; 3]) -> String {
 /// Un estudio con algo de todo: marcas, campañas, clientes, proyectos, páginas, biblioteca…
 pub(crate) fn fill(app: &mut SchwarckApp) {
     let today = today_iso();
-    let b1 = app.db.save_brand(Brand { name: "CeroFiao".into(), handle: "@cerofiao".into(), industry: "Finanzas personales".into(), cadence: 3.0, followers: 12_345.0, ..mk::new_brand(0) }).expect("marca");
+    let b1 = app.db.save_brand(Brand {
+        name: "CeroFiao".into(),
+        handle: "@cerofiao".into(),
+        industry: "Finanzas personales".into(),
+        tone: "Cercana, clara y directa. Tutea en español. Frases cortas con saltos de línea limpios, sin tecnicismos ni rodeos.".into(),
+        fonts: "Roboto Flex 900 (titulares) · Permanent Marker (acentos) · Space Mono (etiquetas) · Inter (cuerpo)".into(),
+        guidelines: "El rayo es el protagonista. Logo arriba a la izquierda, 210–232 px en 1080; nunca girado, deformado ni con sombras.\nTexto oscuro sobre lima y menta, claro sobre noche.".into(),
+        cadence: 3.0,
+        followers: 12_345.0,
+        ..mk::new_brand(0)
+    }).expect("marca");
     let b2 = app.db.save_brand(Brand { name: "Física".into(), handle: "@fisica".into(), cadence: 2.0, followers: 830.0, ..mk::new_brand(1) }).expect("marca");
     let c1 = app
         .db
@@ -222,7 +232,8 @@ pub(crate) fn fill(app: &mut SchwarckApp) {
     }
     let cats = ["Herramientas", "Dominio y hosting", "Publicidad", "Transporte"].map(|n| app.db.save_category(Category { name: n.into(), ..Default::default() }).expect("categoría").id);
     for i in 0..14i64 {
-        app.db.save_expense(Expense { title: ["Figma", "Hosting", "Anuncios", "Taxi"][i as usize % 4].into(), category_id: cats[i as usize % 4].clone(), amount: 18.0 + 11.0 * i as f64, currency: "USD".into(), date: day(-i * 21), ..Default::default() }).expect("gasto");
+        let rec = if i == 0 || i == 1 { "monthly" } else { "" };
+        app.db.save_expense(Expense { title: ["Figma", "Hosting", "Anuncios", "Taxi"][i as usize % 4].into(), category_id: cats[i as usize % 4].clone(), amount: 18.0 + 11.0 * i as f64, currency: "USD".into(), date: day(-i * 21), recurrence: rec.into(), ..Default::default() }).expect("gasto");
     }
     let shot = |name: &str, a: [u8; 3], b: [u8; 3]| photo(app, name, a, b);
     let photos = [shot("web.png", [14, 116, 144], [99, 102, 241]), shot("logo.png", [190, 24, 93], [251, 146, 60]), shot("fotos.png", [21, 128, 61], [250, 204, 21])];
@@ -241,7 +252,7 @@ pub(crate) fn fill(app: &mut SchwarckApp) {
         app.db.save_pay_template(PayTemplate { name: name.into(), method: method.into(), link: link.into(), fields, is_default: i == 0, ..Default::default() }).expect("forma de cobro");
     }
     for (i, title) in ["Acta de la reunión de enero", "Guía de marca", "Brief de la app"].into_iter().enumerate() {
-        app.db.save_page(Page { title: title.into(), favorite: i == 0, summary: "Lo hablado y lo que queda por hacer.".into(), ..Default::default() }).expect("página");
+        app.db.save_page(Page { title: title.into(), favorite: i == 0, pinned_home: i < 2, summary: "Lo hablado y lo que queda por hacer.".into(), ..Default::default() }).expect("página");
     }
     let mut biz = app.biz.clone();
     for (id, title, body, cat) in [("s1", "Garantía", "Corregimos sin coste cualquier fallo durante los 30 días siguientes a la entrega.", "Garantía"), ("s2", "Forma de pago", "El 50 % al empezar y el resto contra entrega.", "Pagos")] {
@@ -384,7 +395,7 @@ fn shots_portal_work() -> crate::portal_cliente::ClienteUi {
 
 fn portal(s: &mut Studio) {
     use schwarck_core::portal::{Ask, AskKind, ChatMsg, PortalClient, Rating, Week};
-    if !s.wanted("portal") {
+    if !s.wanted("portal") && !s.only.iter().any(|o| o.starts_with("portal")) {
         return;
     }
     s.app(|a, _, cx| {
@@ -407,7 +418,12 @@ fn portal(s: &mut Studio) {
         });
         a.portal.asks = Some(vec![ask("r1", AskKind::Changes, "Cambiar el logo"), ask("r2", AskKind::Meeting, "Reunión el jueves"), ask("r3", AskKind::Idea, "Un sorteo en enero")]);
         a.portal.portals = Some((clients.clone(), members.clone()));
-        a.portal.access = Some((clients, members, Vec::new()));
+    let users = vec![
+        schwarck_core::portal::PortalUser { id: "u1".into(), email: "laura@cafearoma.com".into(), name: "Laura Gómez".into(), studio: false, created_at: "2026-12-10T10:00:00Z".into(), last_sign_in_at: "2026-12-15T14:20:00Z".into() },
+        schwarck_core::portal::PortalUser { id: "u2".into(), email: "estudio@schwarck.dev".into(), name: "SchwarckDev".into(), studio: true, created_at: "2026-11-01T09:00:00Z".into(), last_sign_in_at: "2026-12-16T11:00:00Z".into() },
+    ];
+    a.portal.access = Some((clients, members, users));
+    a.portal.open_user = Some("u1".into());
         a.portal.chat = Some(schwarck_core::portal_io::ChatData {
             msgs: vec![msg("m3", "content", false, "2026-12-11T10:00:00Z", "¿Podemos poner el precio más grande?"), msg("m2", "portal", true, "2026-12-10T10:00:00Z", "Listo, ya está subido."), msg("m1", "portal", false, "2026-12-10T09:00:00Z", "Hola, ¿cómo va?")],
             reads: Default::default(),
@@ -549,6 +565,107 @@ fn shots() {
             a.active_popover = None;
             cx.notify();
         });
+    }
+    if s.wanted("timer-popover-light") || s.wanted("timer-popover-dark") {
+        s.app(|a, w, cx| {
+            a.db.save_task(Task { title: String::new(), status: "todo".into(), ..Default::default() }).expect("blank task");
+            a.refresh_data();
+            let pr = a.snapshot.projects[0].id.clone();
+            let tk = a.snapshot.tasks[0].id.clone();
+            a.timer_start(&pr, &tk, "", cx);
+            a.set_theme(AppTheme::Light, w, cx);
+            a.go_section(Section::Resumen, cx);
+        });
+        s.app(|a, _, cx| {
+            a.toggle_popover(crate::IslandPopover::Timer, cx);
+        });
+        s.shot("timer-popover-light", 920.0);
+        s.app(|a, w, cx| {
+            a.set_theme(AppTheme::Dark, w, cx);
+        });
+        s.shot("timer-popover-dark", 920.0);
+        s.app(|a, _, cx| {
+            a.active_popover = None;
+            cx.notify();
+        });
+    }
+    if s.wanted("paginas-rich") || s.wanted("inicio-pinned") {
+        s.app(|a, _, cx| {
+            a.go_section(Section::Paginas, cx);
+            a.create_page_now(&schwarck_core::pages::PageScope::default(), "blank", cx);
+        });
+        for kind in ["numbers", "timeline", "team", "table"] {
+            s.app(|a, w, cx| {
+                let pid = a.page_open.clone().expect("pid");
+                let bid = schwarck_core::pages::find_page(&a.snapshot.pages, &pid)
+                    .and_then(|pg| pg.blocks.last())
+                    .map(|b| schwarck_core::pages::b_str(b, "id").to_string())
+                    .expect("bid");
+                a.page_activate(&bid, Some(0), w, cx);
+                a.page_convert(&bid, kind, w, cx);
+                a.pages_ui.menu = None;
+            });
+        }
+        s.app(|a, _, cx| a.page_toggle_pin(cx));
+        s.shot("paginas-rich", 1800.0);
+        s.app(|a, _, cx| {
+            // Mover pinned_pages al inicio del tablero en la captura para verlo arriba sin depender del scroll.
+            a.home_layout.retain(|sl| sl.id != "pinned_pages");
+            a.home_layout.insert(0, HomeWidgetSlot::new("pinned_pages", "m"));
+            a.go_section(Section::Resumen, cx);
+        });
+        s.shot("inicio-pinned", 1400.0);
+    }
+    if s.wanted("tareas-resumen") || s.wanted("tareas-wizard") || s.wanted("tareas-detalle-modal") || s.wanted("tareas-resumen-modal") {
+        s.app(|a, _, cx| {
+            a.go_section(Section::Tareas, cx);
+            a.set_tasks_mode("overview", cx);
+        });
+        if s.only.is_empty() || s.only.iter().any(|o| o == "tareas-resumen") {
+            s.shot("tareas-resumen", 1400.0);
+        }
+        if s.wanted("tareas-wizard") {
+            s.app(|a, w, cx| a.open_task_wizard(None, "todo", w, cx));
+            s.shot("tareas-wizard", 920.0);
+            s.app(|a, _, cx| a.close_modal(cx));
+        }
+        if s.wanted("tareas-detalle-modal") {
+            s.app(|a, _, cx| {
+                let tid = a.snapshot.tasks.iter().find(|t| !t.title.trim().is_empty()).unwrap_or(&a.snapshot.tasks[0]).id.clone();
+                a.open_task_page(&tid, cx);
+            });
+            s.shot("tareas-detalle-modal", 920.0);
+            s.app(|a, _, cx| a.close_task_page(cx));
+        }
+        if s.only.is_empty() || s.only.iter().any(|o| o == "tareas-resumen-modal") {
+            s.app(|a, _, cx| a.open_task_summary("today", None, cx));
+            s.shot("tareas-resumen-modal", 920.0);
+            s.app(|a, _, cx| a.close_modal(cx));
+        }
+    }
+    if s.wanted("cobros-linkage") || s.wanted("estado-negocio-modal") {
+        s.app(|a, _, cx| {
+            let cid = a.snapshot.customers[0].id.clone();
+            a.db.save_doc(DocRecord { doc_type: "quote".into(), status: "accepted".into(), number: "COT-2026-0099".into(), customer_id: cid.clone(), currency: "USD".into(), issue_date: today_iso(), items: vec![DocLineItem { name: "App móvil".into(), qty: 1.0, price: 1400.0, ..Default::default() }], ..Default::default() }).expect("cot");
+            a.db.save_doc(DocRecord { doc_type: "proposal".into(), status: "sent".into(), number: "PRO-2026-0012".into(), customer_id: cid, currency: "USD".into(), issue_date: today_iso(), items: vec![DocLineItem { name: "Retainer Q1".into(), qty: 1.0, price: 950.0, ..Default::default() }], ..Default::default() }).expect("prop");
+            a.refresh_data();
+            a.go_section(Section::Cobros, cx);
+        });
+        s.shot("cobros-linkage", 1800.0);
+        if s.wanted("estado-negocio-modal") {
+            s.app(|a, _, cx| a.open_business_brief(cx));
+            s.shot("estado-negocio-modal", 920.0);
+            s.app(|a, _, cx| a.close_modal(cx));
+        }
+    }
+    if s.wanted("marca-textareas") {
+        s.app(|a, _, cx| {
+            a.go_section(Section::Marketing, cx);
+            let bid = a.snapshot.brands.iter().find(|b| b.name == "CeroFiao").unwrap_or(&a.snapshot.brands[0]).id.clone();
+            a.mk_open_brand(&bid, cx);
+        });
+        s.shot("marca-textareas", 2200.0);
+        s.app(|a, _, cx| a.go_section(Section::Resumen, cx));
     }
     if s.wanted("customer-modal") {
         s.app(|a, w, cx| {
