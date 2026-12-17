@@ -39,7 +39,7 @@ Un sistema para llevar el estudio: clientes, documentos, proyectos, tareas, hora
 | Pieza | Carpeta | Estado |
 |---|---|---|
 | Aplicación de Windows, en Rust con GPUI | `desktop/` | Activa. Es donde se trabaja ahora |
-| Aplicación de teléfono, en React Native con Expo | `mobile/` | Activa (`v1.1.0`, `versionCode 2`). Dos salidas Android: `direct` (APK con autoactualización) y `play` (AAB limpio para Google Play) |
+| Aplicación de teléfono, en React Native con Expo | `mobile/` | Activa (`v1.2.0`, `versionCode 3`). Dos salidas Android: `direct` (APK con autoactualización) y `play` (AAB limpio para Google Play) |
 | Base de datos, entradas, archivos y funciones | `supabase/` | Activa. Proyecto `zblcnysojrogwbflived` |
 | La web: portada, páginas de las apps, documentos públicos y el panel | `src/`, `index.html`, `portal/`, `apps/`, `admin/`, `worker/` | Panel nuevo en `/admin/` (Inicio, Apps, Negocio y Sitio web; una sola aplicación en `src/ui/panel/`) y estudio de gráficos en `/apps/tienda/` (`src/ui/graficos/`); ver README. El negocio web y el portal antiguo se borraron; `/cliente-nuevo/` está en pausa y solo lleva a la app. Activos: `/`, `/portal/` (alias `/studio/`), `/portal/privacidad/`, `/documento/#token` y `/api/portal-app/version` |
 | Lo que comparten las aplicaciones | `shared/` | `sync-contract.json` y los casos de prueba de las cuentas |
@@ -212,6 +212,7 @@ Desde `mobile/`:
 npm run typecheck
 npm run test:sync
 npm run test:ajustes
+npm run test:calendario
 npm run build:apk          # Schwarck-Portal-vX.Y.Z-direct.apk (con autoactualización, en el Escritorio)
 npm run build:aab          # Schwarck-Portal-vX.Y.Z-play.aab (para Google Play, sin REQUEST_INSTALL_PACKAGES)
 npm run build:android-all  # Ambos
@@ -376,6 +377,7 @@ Cómo usar el conector y la API está en `docs/guia-ia-negocio.md`.
 - El conector para IA crea y cambia campañas (13 de diciembre, versión 4).
 - Conexiones con permisos y Marketing completo por MCP (14 de diciembre): cada IA o app con su llave `nk_…` y lo que puede tocar, creada en Mi negocio › Conexiones del escritorio o del teléfono. El conector sube logos, imágenes y vídeos a las marcas y al calendario, aprueba, programa y publica cuando el dueño lo pide, apunta resultados y borra solo con su permiso y su confirmación. El teléfono ya enseña el logo de las marcas, la portada en el calendario y las imágenes y vídeos de cada publicación y marca.
 - **Entrega del 16 de diciembre (`eb193e0`..`e8344a2`):** campañas Meta Ads con importación CSV, calendario Marca-Portal unificado (`20261216120000_unify_brand_portal_calendar.sql`), modal de Cliente en 2 columnas, pop-up del temporizador en la barra superior centrado dinámicamente, paneles animados del editor de documentos, corrección del crash de Páginas (`0xc0000409`), transferencia automática y manual de calendario/imágenes Marca → Portal, miniaturas y galería de imágenes en la APK, áreas de texto redimensionables, acordeón continuo en Portal › Accesos y enlaces mágicos con `token_hash` (`portal` v7 + `verifyOtp`), 8 bloques ricos en Páginas y widget `Páginas fijadas` en Inicio, rediseño de Tareas (vista Resumen, asistente flotante de 5 pasos, modal de detalle, recurrencia, resúmenes del día y avisos manuales/opcionales al portal), enlace Dinero-Ventas + gastos recurrentes explícitos + modal **Estado de negocio** con PDF, y sistema de autoactualización APK (`v1.1.0`, variante `direct` vs `play` AAB para Google Play, panel `/apps/` → **App Portal (APK)**, `/portal/privacidad/` y `mobile/GOOGLE_PLAY_FICHA.md`).
+- **App de teléfono 1.2.0 (17 de diciembre):** avisos del teléfono sin Firebase (revisión cada 15 minutos o más, resumen de la mañana y recordatorio de reuniones), calendario de la empresa, compartir publicaciones, carruseles y resultados como imagen, imágenes al proponer publicaciones, miniaturas en el mes de Marketing, accesos a Conexiones y servidor desde el perfil, Nexus apagado de fábrica y demo con empresas inventadas. Cómo está hecho cada punto, en `mobile/README.md`.
 
 El detalle de cada entrega, con sus archivos y su commit, está en `PLAN_IMPLANTACION.md`, sección 6.
 
@@ -392,7 +394,9 @@ Solo lo puede hacer el dueño. Nada de esto se ha visto funcionar fuera de las p
 - El panel nuevo con la contraseña de verdad: marcar un paso en **Apps › Schwarck Studio › Google Play**, recargar y ver que sigue. En Supabase Auth → URL Configuration, fijar `Site URL = https://schwarckdev.com`.
 - Dar un acceso de prueba desde **Portal › Accesos** y entrar con él en la app. El mensaje manda a `https://schwarckdev.com/portal/`. Ya no hay enlace de acceso sin contraseña: lo abría el portal web y la app no sabe hacerlo.
 - En portales ya existentes previos al 16 dic: pulsar **Transferir calendario** una vez para copiar sus publicaciones e imágenes del bucket `negocio` al bucket `portal`.
-- Instalar `Schwarck-Portal-v1.1.0-direct.apk` (base con autoactualizador) y/o subir `Schwarck-Portal-v1.1.0-play.aab` a Google Play Console siguiendo `mobile/GOOGLE_PLAY_FICHA.md`.
+- Instalar `Schwarck-Portal-v1.2.0-direct.apk` y/o subir `Schwarck-Portal-v1.2.0-play.aab` a Google Play Console siguiendo `mobile/GOOGLE_PLAY_FICHA.md`.
+- Los avisos en un teléfono de verdad, con la cuenta real: activarlos en **Perfil › Notificaciones**, pulsar **Probar** y dejar la app cerrada un rato. Los avisos al segundo, como los de WhatsApp, piden un proyecto gratuito de Firebase del dueño; sin él tardan 15 minutos o más, y algunos fabricantes los frenan si no se quita el ahorro de batería a la app.
+- Lo que solo vive en cada teléfono y no pasa por Supabase: tema, orden y accesos de Inicio, bloqueo con huella, búsquedas recientes, qué chats y avisos se han leído, y los ajustes de Nexus y de avisos.
 - Pendiente menor de contrato/paridad: añadir a `shared/sync-contract.json` (y luego a `mobile/` si se necesita edición móvil) los campos JSONB nuevos del 16 dic (`Page.pinnedHome`, `Project.notifyMode`, `Task.currency`, `Task.recurrence`, `Task.notifyMode`, `Task.lastNotifiedAt`, `Expense.recurrence`).
 
 ### 2. Las correcciones de su revisión

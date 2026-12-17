@@ -1,3 +1,4 @@
+import Constants from "expo-constants";
 import {
   Alert as HeroAlert,
   Input,
@@ -23,6 +24,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Bubble, PillButton, PortalIcon, ScalePressable, Widget } from "@/components/PortalUI";
 import { usePortal } from "@/lib/portal-store";
+
+const APP_VERSION = Constants.expoConfig?.version ?? "";
 
 const BRAND_ICON = require("../../assets/images/icon.png");
 
@@ -217,7 +220,7 @@ export default function LoginScreen(): JSX.Element {
           </Widget>
 
           <Text className="text-center text-[11px] text-muted">
-            Schwarck Dev · Portal móvil v1.0
+            Schwarck Developer · versión {APP_VERSION}
           </Text>
         </View>
         </ScrollView>

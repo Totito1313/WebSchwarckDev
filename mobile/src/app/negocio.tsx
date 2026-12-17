@@ -18,6 +18,7 @@ import {
   ResumenSection,
   TrabajoSection,
 } from "@/components/negocio/NegocioSections";
+import { CalendarioSection } from "@/components/negocio/NegocioCalendario";
 import { CobrosSection } from "@/components/negocio/NegocioCobros";
 import { MiNegocioSection } from "@/components/negocio/NegocioAjustes";
 import { SpaceFilterBar, activeSpaceFilter } from "@/components/negocio/NegocioSistema";
@@ -37,7 +38,7 @@ import {
   NgSyncChip,
   NgUiProvider,
 } from "@/components/negocio/NegocioKit";
-import type { NgSheet } from "@/components/negocio/NegocioKit";
+import type { NgAjustesTab, NgSheet } from "@/components/negocio/NegocioKit";
 import {
   EmptyCard,
   Hoja,
@@ -58,6 +59,7 @@ import { useToast } from "@/components/PortalToast";
 
 const SECTIONS: { id: NgSection; label: string; icon: PortalIconName }[] = [
   { id: "resumen", label: "Resumen", icon: "chart-column" },
+  { id: "calendario", label: "Calendario", icon: "calendar" },
   { id: "documentos", label: "Documentos", icon: "file-text" },
   { id: "cobros", label: "Cobros", icon: "circle-dollar" },
   { id: "clientes", label: "Clientes", icon: "persons" },
@@ -160,6 +162,7 @@ export default function NegocioScreen(): JSX.Element {
           ? { kind: "brand", id: pid }
           : { kind: "post", id: pid };
     }
+    else if (params.id && params.s === "minegocio") first = { kind: "ajustes", tab: params.id as NgAjustesTab };
     else if (params.clave) {
       const task = findTaskByKey(data, params.clave);
       if (task) first = { kind: "task", id: task.id };
@@ -296,6 +299,7 @@ export default function NegocioScreen(): JSX.Element {
     if (!view) return null;
     const data = view;
     if (id === "resumen") return <ResumenSection data={data} />;
+    if (id === "calendario") return <CalendarioSection data={data} />;
     if (id === "documentos") return <DocumentosSection data={data} />;
     if (id === "cobros") return <CobrosSection data={data} />;
     if (id === "minegocio") return <MiNegocioSection data={data} />;
@@ -353,7 +357,8 @@ export default function NegocioScreen(): JSX.Element {
               value: s.id,
               label: s.id === "horas" && running ? "Horas ●" : s.label,
               icon: s.icon,
-              render: () => page(sectionNode(s.id) ?? <View />),
+              // El calendario tiene su propio desplazamiento: dentro de otro no se podría arrastrar.
+              render: () => (s.id === "calendario" ? (sectionNode(s.id) ?? <View />) : page(sectionNode(s.id) ?? <View />)),
             }))}
           />
         )}

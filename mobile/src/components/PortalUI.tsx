@@ -2005,9 +2005,12 @@ export function Hoja({
   footer,
   scroll = true,
   stickToEnd = false,
+  onAway,
 }: {
   open: boolean;
   onClose: () => void;
+  /** Tocar fuera o pulsar atrás: si devuelve true, la hoja no se cierra (hay algo a medias). */
+  onAway?: (from: "fondo" | "atras") => boolean;
   eyebrow?: string;
   title?: string;
   subtitle?: string;
@@ -2154,7 +2157,7 @@ export function Hoja({
       onRequestClose={() => {
         const top = backGuards.current[backGuards.current.length - 1];
         if (top) top();
-        else dismissAnimated();
+        else if (!onAway?.("atras")) dismissAnimated();
       }}
     >
       <GestureHandlerRootView className="flex-1">
@@ -2172,7 +2175,7 @@ export function Hoja({
               className="flex-1 justify-end"
             >
               <Animated.View style={backdropStyle} className="absolute inset-0 bg-black/60">
-                <Pressable className="flex-1" onPress={dismissAnimated} />
+                <Pressable className="flex-1" onPress={() => !onAway?.("fondo") && dismissAnimated()} />
               </Animated.View>
 
               <Animated.View

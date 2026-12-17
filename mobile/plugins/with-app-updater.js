@@ -1,4 +1,4 @@
-// Expo Config Plugin: preserva el módulo nativo AppUpdater y la separación direct/play
+// Expo Config Plugin: preserva los módulos nativos AppUpdater y Compartir, y la separación direct/play
 // cada vez que se ejecute `npx expo prebuild --platform android`.
 // - Variante `direct` (APK): incluye REQUEST_INSTALL_PACKAGES, UpdaterFileProvider y descargador HTTPS.
 // - Variante `play` (AAB): omite REQUEST_INSTALL_PACKAGES (tools:node="remove") y compila un stub vacío.
@@ -10,6 +10,26 @@ const {
   withDangerousMod,
   withMainApplication,
 } = require("expo/config-plugins");
+
+/** Lo que R8 no debe tocar: [por qué se reconoce, las reglas]. */
+const PROGUARD = [
+  [
+    "com.schwarckdev.portal.AppUpdater**",
+    `# Módulos propios: el actualizador del APK (direct/play) y el de compartir
+-keep class com.schwarckdev.portal.AppUpdater** { *; }
+-keep class com.schwarckdev.portal.ApkInstaller** { *; }
+-keep class com.schwarckdev.portal.UpdaterFileProvider { *; }
+-keep class com.schwarckdev.portal.CompartirModule { *; }`,
+  ],
+  [
+    "androidx.room.RoomDatabase",
+    `# WorkManager (los avisos en segundo plano) crea estas clases por su nombre: sin esto, R8
+# les quita el constructor y la app se cierra al abrir.
+-keep class * extends androidx.room.RoomDatabase { <init>(); }
+-keep class * extends androidx.work.ListenableWorker { <init>(android.content.Context, androidx.work.WorkerParameters); }
+-keep class * extends androidx.work.InputMerger { <init>(); }`,
+  ],
+];
 
 function copyRecursive(src, dst) {
   if (!fs.existsSync(src)) return;
@@ -37,14 +57,8 @@ module.exports = function withAppUpdater(config) {
       const proguard = path.join(appDir, "proguard-rules.pro");
       if (fs.existsSync(proguard)) {
         let content = fs.readFileSync(proguard, "utf8");
-        if (!content.includes("com.schwarckdev.portal.AppUpdater**")) {
-          content +=
-            "\n# Schwarck in-app APK updater (variant-split direct/play)\n" +
-            "-keep class com.schwarckdev.portal.AppUpdater** { *; }\n" +
-            "-keep class com.schwarckdev.portal.ApkInstaller** { *; }\n" +
-            "-keep class com.schwarckdev.portal.UpdaterFileProvider { *; }\n";
-          fs.writeFileSync(proguard, content, "utf8");
-        }
+        for (const [mark, rules] of PROGUARD) if (!content.includes(mark)) content += `\n${rules}\n`;
+        fs.writeFileSync(proguard, content, "utf8");
       }
       return mod;
     },

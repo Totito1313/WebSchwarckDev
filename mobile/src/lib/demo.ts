@@ -19,12 +19,16 @@ function offsetMonth(back: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
 }
 
+/** Las piezas de ejemplo, dibujadas para la demo; están en la web (`public/img/demo`). */
+const demoPics = (...names: string[]) =>
+  names.map((n) => ({ path: `https://schwarckdev.com/img/demo/${n}.jpg`, kind: "image" }));
+
 export function buildDemoPortals(studio: boolean): {
   entries: PortalEntry[];
   datasets: Record<string, PortalDataset>;
 } {
   const c1 = "demo-cafe-aroma";
-  const c2 = "demo-lion-gym";
+  const c2 = "demo-altitud";
 
   const client1 = {
     id: c1,
@@ -33,30 +37,32 @@ export function buildDemoPortals(studio: boolean): {
     welcome:
       "Aquí verás cada avance, el calendario de publicaciones, cómo le va a tu marca y lo que necesitamos de ti.",
     industry: "Cafetería de especialidad",
-    website: "https://cafearoma.com",
+    website: "https://cafearoma.example",
     instagram: "@cafearoma",
     phone: "+58 412 555 0101",
     address: "Av. Principal de Las Mercedes, Caracas",
     hours: "Lun–Sáb 7:00–21:00",
     description: "Café de especialidad tostado en casa.",
     crm_customer_id: "dcus-aroma",
+    // «Colaborar»: en la demo, quien hace de cliente también propone publicaciones y sube archivos.
+    perms: { "content.propose": true, "posts.create": true, "resources.upload": true, "leads.add": true, "leads.edit": true },
     brand: { accent2: "#3b2416", font: "fraunces", radius: "suave", hero: "degradado", theme: "auto", cover: "", app_name: "Café Aroma" },
   };
 
   const client2 = {
     id: c2,
-    name: "Lion Gym",
+    name: "Gimnasio Altitud",
     accent: "#7c4dff",
     welcome: "Tu portal de proyecto y seguimiento mensual.",
     industry: "Gimnasio",
-    instagram: "@liongym",
-    brand: { accent2: "#111111", font: "space-grotesk", radius: "recto", hero: "liso", theme: "dark", cover: "", app_name: "Lion Gym" },
+    instagram: "@gimnasioaltitud",
+    brand: { accent2: "#111111", font: "space-grotesk", radius: "recto", hero: "liso", theme: "dark", cover: "", app_name: "Gimnasio Altitud" },
   };
 
   const memberClient = {
     client_id: c1,
     user_id: "demo-user",
-    email: "laura@cafearoma.com",
+    email: "laura@cafearoma.example",
     name: "Laura Méndez",
     position: "Dueña",
     phone: "+58 414 555 0199",
@@ -80,7 +86,7 @@ export function buildDemoPortals(studio: boolean): {
       {
         client_id: c1,
         user_id: "demo-2",
-        email: "carlos@cafearoma.com",
+        email: "carlos@cafearoma.example",
         name: "Carlos Ruiz",
         position: "Encargado",
         role: "member",
@@ -191,7 +197,7 @@ export function buildDemoPortals(studio: boolean): {
       {
         client_id: c1,
         day: offsetDay(-1),
-        author: "Alan Schwarck",
+        author: "Equipo Schwarck",
         sent_at: "16:15",
         notes: "Las fotos de producto quedaron muy bien: las usamos en la campaña del mes.",
       },
@@ -200,6 +206,7 @@ export function buildDemoPortals(studio: boolean): {
       {
         id: "cnt-1",
         client_id: c1,
+        assets: demoPics("reel"),
         title: "Reel: así tostamos el café",
         date: offsetDay(1),
         time: "18:30",
@@ -224,7 +231,8 @@ export function buildDemoPortals(studio: boolean): {
       {
         id: "cnt-2",
         client_id: c1,
-        title: "Carrusel: 5 métodos de preparación",
+        assets: demoPics("carrusel-1", "carrusel-2", "carrusel-3", "carrusel-4", "carrusel-5", "carrusel-6"),
+        title: "Carrusel: 4 métodos de preparación",
         date: offsetDay(3),
         time: "12:00",
         channel: "instagram",
@@ -241,6 +249,7 @@ export function buildDemoPortals(studio: boolean): {
       {
         id: "cnt-3",
         client_id: c1,
+        assets: demoPics("promo"),
         title: "Promo 2x1 los lunes",
         date: offsetDay(5),
         time: "09:00",
@@ -254,6 +263,7 @@ export function buildDemoPortals(studio: boolean): {
       {
         id: "cnt-4",
         client_id: c1,
+        assets: demoPics("historia"),
         title: "Historia: encuesta de sabores",
         date: offsetDay(0),
         time: "20:00",
@@ -266,6 +276,7 @@ export function buildDemoPortals(studio: boolean): {
       {
         id: "cnt-5",
         client_id: c1,
+        assets: demoPics("equipo"),
         title: "Post: nuestro equipo",
         date: offsetDay(-2),
         time: "11:00",
@@ -425,7 +436,7 @@ export function buildDemoPortals(studio: boolean): {
         id: "lead-2",
         client_id: c1,
         name: "Oficinas Altamira",
-        contact: "compras@altamira.com",
+        contact: "compras@altamira.example",
         source: "web",
         stage: "propuesta",
         value: 450,
@@ -474,7 +485,7 @@ export function buildDemoPortals(studio: boolean): {
         client_id: c1,
         target: "portal",
         target_id: c1,
-        author: "Alan Schwarck",
+        author: "Equipo Schwarck",
         from_studio: true,
         body: "¡Hola Laura! Ya subimos el calendario de noviembre y el reel de tostado para tu revisión.",
         created_at: offsetIso(-1, 10, 15),
@@ -494,7 +505,7 @@ export function buildDemoPortals(studio: boolean): {
         client_id: c1,
         target: "portal",
         target_id: c1,
-        author: "Alan Schwarck",
+        author: "Equipo Schwarck",
         from_studio: true,
         body: "Perfecto. Cualquier detalle o archivo que necesites compartirnos puedes dejarlo directo por aquí.",
         created_at: offsetIso(0, 9, 20),
@@ -648,7 +659,7 @@ export function buildDemoPortals(studio: boolean): {
     members: [],
     posts: [
       {
-        id: "post-lg-1",
+        id: "post-ga-1",
         client_id: c2,
         kind: "announcement",
         title: "Plan de lanzamientos activos",
@@ -658,7 +669,7 @@ export function buildDemoPortals(studio: boolean): {
     ],
     work: [
       {
-        id: "work-lg-1",
+        id: "work-ga-1",
         client_id: c2,
         title: "Diseño de banners para promo mensual",
         status: "doing",
@@ -670,7 +681,7 @@ export function buildDemoPortals(studio: boolean): {
     reports: [],
     content: [
       {
-        id: "cnt-lg-1",
+        id: "cnt-ga-1",
         client_id: c2,
         title: "Reel: rutina express 15 min",
         date: offsetDay(2),
@@ -684,9 +695,9 @@ export function buildDemoPortals(studio: boolean): {
     ],
     resources: [
       {
-        id: "res-lg-1",
+        id: "res-ga-1",
         client_id: c2,
-        title: "Logos oficiales Lion Gym",
+        title: "Logos oficiales Gimnasio Altitud",
         kind: "doc",
         category: "Marca",
         url: "https://schwarckdev.com/",
@@ -694,7 +705,7 @@ export function buildDemoPortals(studio: boolean): {
     ],
     tasks: [
       {
-        id: "task-lg-1",
+        id: "task-ga-1",
         client_id: c2,
         title: "Enviar horarios actualizados de clases",
         due_date: offsetDay(2),
@@ -706,7 +717,7 @@ export function buildDemoPortals(studio: boolean): {
     submissions: [],
     metrics: [
       {
-        id: "met-lg-0",
+        id: "met-ga-0",
         client_id: c2,
         month: offsetMonth(0),
         channel: "total",
@@ -720,13 +731,13 @@ export function buildDemoPortals(studio: boolean): {
     leads: [],
     comments: [
       {
-        id: "com-lg-1",
+        id: "com-ga-1",
         client_id: c2,
         target: "portal",
         target_id: c2,
-        author: "Alan Schwarck",
+        author: "Equipo Schwarck",
         from_studio: true,
-        body: "Hola equipo Lion Gym, ya tienen listo el reel express en Marketing para revisión.",
+        body: "Hola equipo Gimnasio Altitud, ya tienen listo el reel express en Marketing para revisión.",
         created_at: offsetIso(-1, 14, 10),
       },
     ],
@@ -737,27 +748,27 @@ export function buildDemoPortals(studio: boolean): {
     syncedAt: new Date().toISOString(),
   };
 
-  const c3 = "demo-patryk";
-  const c4 = "demo-physio";
+  const c3 = "demo-boreal";
+  const c4 = "demo-boreal-fisio";
   const client3 = {
     id: c3,
-    name: "Patryk BioHacker",
+    name: "Nutrición Boreal",
     accent: "#0f9d8a",
-    welcome: "Tu marca personal: microcursos, lanzamientos y comunidad.",
-    industry: "Salud y longevidad",
-    instagram: "@patrykbiohacker",
-    crm_customer_id: "dcus-patryk",
-    brand: { accent2: "#0b3d36", font: "outfit", radius: "redondo", hero: "degradado", theme: "auto", cover: "", app_name: "BioHacker" },
+    welcome: "Recetas, microcursos y comunidad.",
+    industry: "Nutrición",
+    instagram: "@nutricionboreal",
+    crm_customer_id: "dcus-boreal",
+    brand: { accent2: "#0b3d36", font: "outfit", radius: "redondo", hero: "degradado", theme: "auto", cover: "", app_name: "Boreal" },
   };
   const client4 = {
     id: c4,
-    name: "Physio for Health",
+    name: "Boreal Fisioterapia",
     accent: "#2f6fed",
     welcome: "La clínica de fisioterapia: pacientes, contenido y reservas.",
     industry: "Fisioterapia",
-    instagram: "@physioforhealth",
-    crm_customer_id: "dcus-patryk",
-    brand: { accent2: "#9cc3ff", font: "dm-sans", radius: "suave", hero: "degradado", theme: "light", cover: "", app_name: "Physio for Health" },
+    instagram: "@borealfisio",
+    crm_customer_id: "dcus-boreal",
+    brand: { accent2: "#9cc3ff", font: "dm-sans", radius: "suave", hero: "degradado", theme: "light", cover: "", app_name: "Boreal Fisioterapia" },
   };
   /** Un proyecto más a partir de otro: mismo contenido, con sus nombres e identificadores. */
   const cloneFor = (base: PortalDataset, client: typeof client3, tag: string): PortalDataset => {
@@ -769,8 +780,8 @@ export function buildDemoPortals(studio: boolean): {
       .replace(/"id":"([^"]+)"/g, (_m, id: string) => `"id":"${tag}-${id}"`);
     return { ...(JSON.parse(text) as PortalDataset), client, syncedAt: new Date().toISOString() };
   };
-  const dataset3 = cloneFor(dataset2, client3, "pb");
-  const dataset4 = cloneFor(dataset2, client4, "pfh");
+  const dataset3 = cloneFor(dataset2, client3, "nb");
+  const dataset4 = cloneFor(dataset2, client4, "bf");
 
   const entries: PortalEntry[] = studio
     ? [

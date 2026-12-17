@@ -178,6 +178,8 @@ export function CommandPalette(): JSX.Element {
     // ── Negocio (solo estudio) ──
     if (ng.available) {
       add({ id: "ng-abrir", group: "Negocio", title: "Abrir Negocio", subtitle: "Facturas, gastos, proyectos, tareas y horas", icon: "briefcase", color: accent, keywords: "panel admin crm", run: () => negocio() });
+      add({ id: "ng-calendario", group: "Negocio", title: "Calendario de la empresa", subtitle: "Cobros, tareas, seguimientos, entregas y publicaciones", icon: "calendar", color: "#7c4dff", keywords: "agenda fechas vencimientos", run: () => negocio({ s: "calendario" }) });
+      add({ id: "ng-conexiones", group: "Negocio", title: "Conexiones y servidor", subtitle: "Si todo responde, y qué está conectado por MCP", icon: "globe", color: "#0071bc", keywords: "mcp supabase estado api llave", run: () => negocio({ s: "minegocio", id: "conexiones" }) });
       add({ id: "ng-factura", group: "Negocio", title: "Nueva factura", icon: "file-dollar", color: DOC_TYPE_COLOR.invoice, keywords: "cobrar facturar", run: () => negocio({ nuevo: "factura", s: "documentos" }) });
       add({ id: "ng-cotizacion", group: "Negocio", title: "Nueva cotización", icon: "file-text", color: DOC_TYPE_COLOR.quote, keywords: "presupuesto precio", run: () => negocio({ nuevo: "cotizacion", s: "documentos" }) });
       add({ id: "ng-propuesta", group: "Negocio", title: "Nueva propuesta", icon: "file-text", color: DOC_TYPE_COLOR.proposal, keywords: "comercial", run: () => negocio({ nuevo: "propuesta", s: "documentos" }) });

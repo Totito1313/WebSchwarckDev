@@ -676,8 +676,8 @@ function DockPanelContent({ dismiss }: { dismiss: (after?: () => void) => void }
 
 /**
  * Proyectos del estudio agrupados por cliente, como los equipos de Linear: los
- * de un mismo cliente van juntos y anidados (Patryk BioHacker → Physio for
- * Health). Tocar uno cambia de proyecto sin cambiar de cuenta.
+ * de un mismo cliente van juntos y anidados (Nutrición Boreal → Boreal
+ * Fisioterapia). Tocar uno cambia de proyecto sin cambiar de cuenta.
  */
 function ProjectSwitcher({
   dismiss,

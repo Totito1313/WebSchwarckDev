@@ -36,17 +36,17 @@ export function buildNegocioDemo(): NgData {
       id: "dcus-aroma",
       name: "María Fernández",
       company: "Café Aroma",
-      email: "hola@cafearoma.com",
+      email: "hola@cafearoma.example",
       phone: "+58 412 555 0101",
-      website: "cafearoma.com",
+      website: "cafearoma.example",
       taxId: "J-40123456-7",
       address: "Av. Principal de Las Mercedes, local 4, Caracas",
       currency: "USD",
       notes: "Prefiere WhatsApp por la mañana. Paga por Zelle o transferencia.",
     },
     { id: "dcus-lumen", name: "Andrés Rivas", company: "Estudio Lumen", email: "andres@lumen.studio", currency: "USD" },
-    { id: "dcus-vida", name: "Dra. Paola Méndez", company: "Clínica Vida", email: "admin@clinicavida.com", phone: "+58 414 555 0202", currency: "USD" },
-    { id: "dcus-rosa", name: "Rosa Hernández", company: "Panadería Doña Rosa", email: "ventas@donarosa.com", currency: "VES" },
+    { id: "dcus-vida", name: "Dra. Paola Méndez", company: "Clínica Vida", email: "admin@clinicavida.example", phone: "+58 414 555 0202", currency: "USD" },
+    { id: "dcus-rosa", name: "Rosa Hernández", company: "Panadería Doña Rosa", email: "ventas@donarosa.example", currency: "VES" },
   ];
 
   const categories: NgCategory[] = DEFAULT_CATEGORIES.map(([name, color], order) => ({
@@ -540,7 +540,7 @@ export function buildNegocioDemo(): NgData {
       ],
     },
     {
-      id: "dld-3", name: "Carlos Pérez", company: "Taller CP Motors", email: "carlos@cpmotors.com",
+      id: "dld-3", name: "Carlos Pérez", company: "Taller CP Motors", email: "carlos@cpmotors.example",
       source: "google", brandId: "dbr-sch", interest: "Landing para sus anuncios de Google", value: 450, currency: "USD",
       stage: "qualified", nextAt: day(1), nextNote: "Mandarle la cotización", createdOn: day(-12), stageAt: at(day(-7), 16),
       activities: [
@@ -550,7 +550,7 @@ export function buildNegocioDemo(): NgData {
       ],
     },
     {
-      id: "dld-4", name: "Valentina Díaz", company: "Boutique Valentina", phone: "0412 555 0544", email: "vale@boutiquevalentina.com",
+      id: "dld-4", name: "Valentina Díaz", company: "Boutique Valentina", phone: "0412 555 0544", email: "vale@boutiquevalentina.example",
       source: "referral", brandId: "dbr-sch", interest: "Tienda en línea con pagos", value: 1200, currency: "USD",
       stage: "proposal", nextAt: day(0), nextNote: "Llamarla para resolver dudas de la propuesta", createdOn: day(-20), stageAt: at(day(-4), 12),
       notes: "La recomendó María de Café Aroma. Quiere vender por Instagram y la web a la vez.",
@@ -577,7 +577,7 @@ export function buildNegocioDemo(): NgData {
       activities: [act("dla-61", "stage", "Nuevo → Contactado", -2, 11)],
     },
     {
-      id: "dld-7", name: "Patricia León", company: "Inmobiliaria Horizonte", email: "patricia@horizonte.com",
+      id: "dld-7", name: "Patricia León", company: "Inmobiliaria Horizonte", email: "patricia@horizonte.example",
       source: "web", brandId: "dbr-sch", campaignId: "dcmp-web", interest: "Portal de inmuebles con filtros", value: 1500, currency: "USD",
       stage: "won", nextAt: "", createdOn: day(-40), stageAt: at(day(-8), 17), wonAt: at(day(-8), 17),
       activities: [
@@ -586,7 +586,7 @@ export function buildNegocioDemo(): NgData {
       ],
     },
     {
-      id: "dld-8", name: "Dra. Paola Méndez", company: "Clínica Vida", email: "admin@clinicavida.com", phone: "+58 414 555 0202",
+      id: "dld-8", name: "Dra. Paola Méndez", company: "Clínica Vida", email: "admin@clinicavida.example", phone: "+58 414 555 0202",
       source: "referral", brandId: "dbr-sch", interest: "App de citas para pacientes", value: 3200, currency: "USD",
       stage: "won", customerId: "dcus-vida", nextAt: "", createdOn: day(-48), stageAt: at(day(-27), 10), wonAt: at(day(-27), 10),
       activities: [
@@ -607,7 +607,7 @@ export function buildNegocioDemo(): NgData {
       activities: [act("dla-101", "stage", "Negociación → Ganado", -72, 12)],
     },
     {
-      id: "dld-11", name: "Rosa Hernández", company: "Panadería Doña Rosa", email: "ventas@donarosa.com",
+      id: "dld-11", name: "Rosa Hernández", company: "Panadería Doña Rosa", email: "ventas@donarosa.example",
       source: "whatsapp", brandId: "dbr-sch", interest: "Pedidos por WhatsApp desde la web", value: 18000, currency: "VES",
       stage: "won", customerId: "dcus-rosa", nextAt: "", createdOn: day(-130), stageAt: at(day(-110), 12), wonAt: at(day(-110), 12),
       activities: [act("dla-111", "stage", "Propuesta → Ganado", -110, 12)],

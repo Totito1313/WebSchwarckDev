@@ -17,7 +17,17 @@ Aplicación móvil nativa para Android e iOS construida con **Expo SDK 58**, **R
   - `Recursos` (Facturas/documentos con apertura en navegador seguro + buscador `SearchField` + categorías `TagGroup`).
   - `Peticiones` (KPIs, filtros por estado y compositor nativo de entregas).
   - `Perfil` (proyecto y etapas, selector de portal, apariencia, bloqueo biométrico y cierre de sesión).
-- **Modos demo integrados**: desde la pantalla de acceso puedes probar **Demo cliente** o **Demo estudio** sin cuenta.
+- **Modos demo integrados**: desde la pantalla de acceso puedes probar **Demo cliente** o **Demo estudio** sin cuenta. Las empresas y las publicaciones son inventadas; sus imágenes están en `public/img/demo/` de la web.
+
+### Desde la 1.2.0
+
+- **Avisos del teléfono** (`src/lib/avisos.ts`, `src/components/Avisos.tsx`). No usan Firebase: Android despierta la app cada 15 minutos o más (`expo-background-task`), la app mira Supabase y enseña lo nuevo. El resumen de la mañana y los recordatorios de reuniones se dejan programados en el propio teléfono. Se gestionan en **Perfil › Notificaciones**, con un botón **Probar**.
+  - La tarea se define en `index.ts`, que es la entrada de la app. No la muevas a `_layout.tsx`: con la app cerrada esa pantalla no se carga y la tarea no existiría.
+  - Para probarla a mano con la app cerrada: `adb shell cmd jobscheduler run -f -n androidx.work.systemjobscheduler com.schwarckdev.portal <id>` (el id sale en `adb shell dumpsys jobscheduler`). Tras un `am kill`, la primera vez solo recoloca la tarea y la segunda la ejecuta.
+- **Calendario de la empresa** (`src/lib/agenda-negocio.ts`, `src/components/negocio/NegocioCalendario.tsx`): cobros, tareas, seguimientos, entregas, reuniones, publicaciones y campañas en día, semana o mes.
+- **Compartir como imagen** (`src/lib/compartir*.ts`, `src/components/Compartir.tsx`): una publicación, un carrusel o los resultados del mes salen dibujados a 1080 px por la hoja de compartir del sistema. Enviar varias imágenes a la vez lo hace el módulo nativo `CompartirModule.kt`.
+- **Imágenes al proponer o crear publicaciones** (`src/components/Adjuntos.tsx`): hasta 10, en orden. El cliente solo ve **Proponer** si su portal tiene ese permiso (perfil **Colaborar**, en Accesos).
+- **Pegar de Nexus** está apagado; se enciende en **Perfil › Herramientas del estudio**.
 
 ## Cómo probar y compilar en Android
 
@@ -51,6 +61,7 @@ npm run build:aab          # Genera Schwarck-Portal-vX.Y.Z-play.aab para Google 
 npm run build:android-all  # Genera ambos
 ```
 
+- `mobile/android/` no está en Git: lo nativo se cambia en `plugins/with-app-updater.js`, `plugins/android-updater/` y `app.json`, y también en `android/` si ya existe.
 - Requiere `mobile/android/keystore.properties` y `mobile/android/app/schwarck-release.jks` (ambos fuera de Git).
 - Antes de compilar una versión nueva, sube `version` y `android.versionCode` en `app.json`, `version` en `package.json` y `versionCode`/`versionName` en `android/app/build.gradle`.
 - Para publicar una actualización directa: sube el `.apk` a un enlace HTTPS directo (Cloudflare R2 o un release público de GitHub; supera el tope de 25 MB de Cloudflare Workers) y regístralo en `https://schwarckdev.com/apps/` → **App Portal (APK)**.

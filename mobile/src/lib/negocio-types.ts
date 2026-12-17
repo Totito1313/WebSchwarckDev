@@ -497,6 +497,7 @@ export type NgSource = "demo" | "live" | "none";
 
 export type NgSection =
   | "resumen"
+  | "calendario"
   | "documentos"
   | "clientes"
   | "gastos"

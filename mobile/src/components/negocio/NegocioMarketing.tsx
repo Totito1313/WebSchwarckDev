@@ -120,6 +120,9 @@ import type {
   NgPostStatus,
 } from "@/lib/negocio-types";
 import { hapticSuccess, hapticTap } from "@/lib/portal-store";
+import { CompartirHoja } from "@/components/Compartir";
+import type { PiezaCompartida } from "@/lib/compartir";
+import { piezaDeNegocio } from "@/lib/compartir-piezas";
 
 import { BrandMark } from "./NegocioLeads";
 import { NgBlockTitle, NgList, NgMediaStrip, NgPills, NgRow, useNgUi } from "./NegocioKit";
@@ -1376,6 +1379,7 @@ export function PostHoja({
   const [dirty, setDirty] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [deleted, setDeleted] = useState(false);
+  const [share, setShare] = useState<PiezaCompartida | null>(null);
   const [metricText, setMetricText] = useState<Record<string, string>>(() =>
     Object.fromEntries(
       METRICS.map((m) => {
@@ -1521,6 +1525,15 @@ export function PostHoja({
           ) : null}
           {stored ? (
             <PillButton
+              icon="arrow-shape-turn-up-right"
+              size="sm"
+              variant="secondary"
+              accessibilityLabel="Compartir publicación"
+              onPress={() => void piezaDeNegocio(p, data).then(setShare)}
+            />
+          ) : null}
+          {stored ? (
+            <PillButton
               label="Duplicar"
               icon="copy"
               size="sm"
@@ -1539,6 +1552,7 @@ export function PostHoja({
         </View>
       }
     >
+      <CompartirHoja que={share ? { kind: "pieza", pieza: share } : null} onClose={() => setShare(null)} />
       <StatusStepper
         label="Estado"
         steps={STATUS_ORDER.map((s) => ({ id: s, label: POST_STATUS[s].label, color: POST_STATUS[s].color }))}

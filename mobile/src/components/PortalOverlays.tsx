@@ -70,6 +70,7 @@ import {
   formatShortDate,
   shiftMonthYm,
   todayIso,
+  contentFormatLabel,
 } from "@/lib/format";
 import {
   CLIENT_WIDGET_CATALOG,
@@ -80,8 +81,12 @@ import { markThreadRead, unreadByThread, useChatRead } from "@/lib/chat-read";
 import { useChatLive } from "@/lib/chat-live";
 import { pickPhoto } from "@/lib/negocio-media";
 import type { PickedPhoto } from "@/lib/negocio-media";
+import { CompartirHoja } from "@/components/Compartir";
 import { ChoicePopover } from "@/components/PortalFlow";
+import { piezaDelPortal } from "@/lib/compartir-piezas";
+import type { PiezaCompartida } from "@/lib/compartir";
 import { ngUid } from "@/lib/negocio-calc";
+import { useOpciones } from "@/lib/opciones";
 import { targetRatingMonth } from "@/lib/portal-perms";
 import { usePortal, usePortalOverlay } from "@/lib/portal-store";
 import { useToast } from "@/components/PortalToast";
@@ -232,6 +237,7 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
   const [changing, setChanging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [viewer, setViewer] = useState<string | null>(null);
+  const [share, setShare] = useState<PiezaCompartida | null>(null);
 
   const item = (data?.content ?? []).find((c) => c.id === id);
   const comments = useMemo(
@@ -347,7 +353,7 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
     <Hoja
       open
       onClose={closeOverlay}
-      eyebrow={[item.format || "Publicación", item.pillar].filter(Boolean).join(" · ")}
+      eyebrow={[contentFormatLabel(item.format) || "Publicación", item.pillar].filter(Boolean).join(" · ")}
       title={item.title}
       subtitle={[
         channels.map((ch) => CHANNEL_META[ch]?.label || ch).join(", "),
@@ -379,7 +385,10 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
         <Tone label={st.label} tone={st.tone} />
         {verdict ? <Tone label={verdict.label} tone={verdict.tone} /> : null}
         {item.campaign ? <Tone label={item.campaign} tone="default" /> : null}
+        <View className="flex-1" />
+        <PillButton label="Compartir" icon="arrow-shape-turn-up-right" size="sm" variant="secondary" onPress={() => void piezaDelPortal(item, data?.client).then(setShare)} />
       </View>
+      <CompartirHoja que={share ? { kind: "pieza", pieza: share } : null} onClose={() => setShare(null)} />
 
       {(() => {
         const media = collectContentMedia(current);
@@ -687,7 +696,7 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
               : "Revisa la pieza y aprueba, pide cambios o descártala."
           }
           details={[
-            ["Formato", item.format || "Publicación"],
+            ["Formato", contentFormatLabel(item.format) || "Publicación"],
             ["Canal", channels.map((ch) => CHANNEL_META[ch]?.label || ch).join(", ") || "General"],
             ...(item.date ? ([["Fecha", formatShortDate(item.date)]] as [string, string][]) : []),
             ...(item.pillar ? ([["Pilar", item.pillar]] as [string, string][]) : []),
@@ -1218,7 +1227,7 @@ function BuscarHoja(): JSX.Element {
             id: `c-${c.id}`,
             group: "Publicaciones",
             title: c.title,
-            sub: [CONTENT_STATUS_META[c.status]?.label || c.status, c.format, formatShortDate(c.date)]
+            sub: [CONTENT_STATUS_META[c.status]?.label || c.status, contentFormatLabel(c.format), formatShortDate(c.date)]
               .filter(Boolean)
               .join(" · "),
             icon: "sparkles-outline",
@@ -4524,7 +4533,7 @@ function InformeHoja(): JSX.Element {
                         {c.title}
                       </Text>
                       <Text className="text-[11px] text-muted">
-                        {[c.format, formatShortDate(c.date)].filter(Boolean).join(" · ")}
+                        {[contentFormatLabel(c.format), formatShortDate(c.date)].filter(Boolean).join(" · ")}
                       </Text>
                       <PortalIcon name="chevron-right" size={13} color={muted} />
                     </ScalePressable>
@@ -4633,6 +4642,7 @@ function OverlayRouter({ overlay }: { overlay: NonNullable<ActiveOverlay> }): JS
     setThemePref,
     signOut,
   } = usePortal();
+  const { nexus } = useOpciones();
   const muted = useThemeColor("muted");
   const accent = useThemeColor("accent");
 
@@ -4995,7 +5005,7 @@ function OverlayRouter({ overlay }: { overlay: NonNullable<ActiveOverlay> }): JS
         subtitle={`Lo que publiques le llega a ${data?.client.name || "el cliente"} al momento.`}
       >
         <View className="gap-2">
-          {options.map((o) => (
+          {options.filter((o) => nexus || o.key !== "nexus").map((o) => (
             <ScalePressable
               key={o.key}
               onPress={o.onPress}

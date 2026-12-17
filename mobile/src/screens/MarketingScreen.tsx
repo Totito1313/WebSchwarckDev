@@ -1,9 +1,10 @@
 import { ScrollShadow, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useMemo, useState } from "react";
-import { Image, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
 
+import { CompartirHoja } from "@/components/Compartir";
 import { useStorageUrl } from "@/lib/portal-media";
 import { openSafeContactUrl } from "@/lib/safe-url";
 
@@ -46,6 +47,7 @@ import {
   parseContactAction,
   shiftMonthYm,
   todayIso,
+  contentFormatLabel,
 } from "@/lib/format";
 import { usePortal } from "@/lib/portal-store";
 import type { PortalContent } from "@/lib/types";
@@ -96,6 +98,56 @@ function firstContentMediaPath(item: PortalContent): string | null {
   return null;
 }
 
+/** Un día del mes: la portada de su primera publicación de fondo y un punto por cada una. */
+function DayCell({
+  day,
+  list,
+  isToday,
+  isSelected,
+  out,
+}: {
+  day: string;
+  list: PortalContent[];
+  isToday: boolean;
+  isSelected: boolean;
+  out: boolean;
+}): JSX.Element {
+  const withImage = list.find((c) => firstContentMediaPath(c));
+  const cover = useStorageUrl(withImage ? firstContentMediaPath(withImage) : null);
+  return (
+    <View
+      className={`h-[58px] items-center justify-between overflow-hidden rounded-xl bg-surface-secondary py-1.5 ${
+        isSelected ? "border-2 border-accent" : ""
+      } ${out ? "opacity-35" : ""}`}
+    >
+      {cover ? (
+        <>
+          <Image source={{ uri: cover }} resizeMode="cover" style={StyleSheet.absoluteFill} />
+          <View style={StyleSheet.absoluteFill} className="bg-black/40" />
+        </>
+      ) : null}
+      <View className={`h-6 w-6 items-center justify-center rounded-full ${isToday ? "bg-accent" : ""}`}>
+        <Text
+          className={`text-[11.5px] font-semibold ${
+            isToday ? "text-accent-foreground" : cover ? "text-white" : "text-foreground"
+          }`}
+        >
+          {Number(day.slice(8, 10))}
+        </Text>
+      </View>
+      <View className="flex-row flex-wrap justify-center gap-0.5 px-1">
+        {list.slice(0, 4).map((c) => (
+          <View
+            key={c.id}
+            style={{ backgroundColor: CHANNEL_META[c.channel || ""]?.color || "#00b8d4" }}
+            className={`h-1.5 w-1.5 rounded-full ${cover ? "border border-white/70" : ""}`}
+          />
+        ))}
+      </View>
+    </View>
+  );
+}
+
 function PieceRow({ item }: { item: PortalContent }): JSX.Element {
   const { openOverlay } = usePortal();
   const chColor = CHANNEL_META[item.channel || ""]?.color || "#00b8d4";
@@ -129,7 +181,7 @@ function PieceRow({ item }: { item: PortalContent }): JSX.Element {
         <Text className="mt-0.5 text-[11.5px] text-muted" numberOfLines={1}>
           {[
             item.time?.slice(0, 5),
-            item.format || "Post",
+            contentFormatLabel(item.format) || "Post",
             channels.map((ch) => CHANNEL_META[ch]?.label || ch).join(", "),
           ]
             .filter(Boolean)
@@ -160,6 +212,7 @@ export default function MarketingScreen(): JSX.Element {
   const [weekScope, setWeekScope] = useState<"day" | "all">("all");
   const [calFilter, setCalFilter] = useState<string>("todas");
   const [metricIdx, setMetricIdx] = useState(0);
+  const [sharing, setSharing] = useState(false);
   const [leadStageFilter, setLeadStageFilter] = useState("todos");
   const [leadSourceFilter, setLeadSourceFilter] = useState("todos");
   const [leadQuery, setLeadQuery] = useState("");
@@ -262,6 +315,7 @@ export default function MarketingScreen(): JSX.Element {
     [channelRows]
   );
 
+  const logoUrl = useStorageUrl(data?.client.logo_url);
   const engagementRate = nowM && nowM.reach ? ((nowM.engagement || 0) / nowM.reach) * 100 : 0;
   const ctrRate = nowM && nowM.impressions ? ((nowM.clicks || 0) / nowM.impressions) * 100 : 0;
   const leadConvRate = nowM && nowM.clicks ? ((nowM.leads || 0) / nowM.clicks) * 100 : 0;
@@ -533,41 +587,13 @@ export default function MarketingScreen(): JSX.Element {
                               style={{ width: "14.285%" }}
                               className="p-0.5"
                             >
-                              <View
-                                className={`min-h-[48px] items-center gap-1 rounded-xl py-1.5 ${
-                                  isSelected
-                                    ? "border border-accent bg-surface-secondary"
-                                    : out
-                                      ? "opacity-35"
-                                      : "bg-surface-secondary"
-                                }`}
-                              >
-                                <View
-                                  className={`h-6 w-6 items-center justify-center rounded-full ${
-                                    isToday ? "bg-accent" : ""
-                                  }`}
-                                >
-                                  <Text
-                                    className={`text-[11.5px] font-semibold ${
-                                      isToday ? "text-accent-foreground" : "text-foreground"
-                                    }`}
-                                  >
-                                    {Number(day.slice(8, 10))}
-                                  </Text>
-                                </View>
-                                <View className="flex-row flex-wrap justify-center gap-0.5 px-1">
-                                  {list.slice(0, 4).map((c) => (
-                                    <View
-                                      key={c.id}
-                                      style={{
-                                        backgroundColor:
-                                          CHANNEL_META[c.channel || ""]?.color || "#00b8d4",
-                                      }}
-                                      className="h-1.5 w-1.5 rounded-full"
-                                    />
-                                  ))}
-                                </View>
-                              </View>
+                              <DayCell
+                                day={day}
+                                list={list}
+                                isToday={isToday}
+                                isSelected={isSelected}
+                                out={out}
+                              />
                             </Pressable>
                           );
                         })}
@@ -862,8 +888,10 @@ export default function MarketingScreen(): JSX.Element {
                     title={formatMonthFull(nowM.month)}
                     description={prevM ? "Comparado con el mes anterior" : "Resumen del mes"}
                     action={
-                      metrics.length > 1 ? (
-                        <View className="flex-row items-center gap-1">
+                      <View className="flex-row items-center gap-1">
+                        <PillButton label="Compartir" icon="arrow-shape-turn-up-right" size="sm" variant="secondary" onPress={() => setSharing(true)} />
+                        {metrics.length > 1 ? (
+                        <>
                           <ScalePressable
                             disabled={safeMetricIdx >= metrics.length - 1}
                             onPress={() => setMetricIdx((i) => Math.min(metrics.length - 1, i + 1))}
@@ -884,8 +912,9 @@ export default function MarketingScreen(): JSX.Element {
                           >
                             <PortalIcon name="chevron-right" size={14} color={fg} />
                           </ScalePressable>
-                        </View>
-                      ) : undefined
+                        </>
+                        ) : null}
+                      </View>
                     }
                   >
                     <KpiGrid
@@ -1382,6 +1411,14 @@ export default function MarketingScreen(): JSX.Element {
           ) : null}
         </ScrollView>
       </ScrollShadow>
+      <CompartirHoja
+        que={
+          sharing && nowM && data
+            ? { kind: "mes", mes: { now: nowM, prev: prevM, months: sixM, channels: channelParts }, brand: data.client.name, color: data.client.accent || "#00b8d4", logoUrl }
+            : null
+        }
+        onClose={() => setSharing(false)}
+      />
     </View>
   );
 }

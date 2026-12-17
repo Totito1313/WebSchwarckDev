@@ -1,6 +1,6 @@
 import { Popover, ScrollShadow, useThemeColor } from "heroui-native";
 import type { JSX, ReactNode } from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Keyboard, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import Animated, {
   Easing,
@@ -53,6 +53,7 @@ export function StepHoja({
   finalAction,
   locked = false,
   freeNav = false,
+  dirty = false,
 }: {
   open?: boolean;
   onClose: () => void;
@@ -69,7 +70,12 @@ export function StepHoja({
    * paso (no solo a los anteriores), sin pasar de uno que aún no deja seguir.
    */
   freeNav?: boolean;
+  /** Ya hay algo que se perdería al salir y que no se ha escrito con el teclado (fotos, por ejemplo). */
+  dirty?: boolean;
 }): JSX.Element {
+  const { toast } = useToast();
+  const typed = useRef(false);
+  const warnedAt = useRef(0);
   const surface = useThemeColor("surface");
   const accent = useThemeColor("accent");
   const border = useThemeColor("border");
@@ -82,7 +88,10 @@ export function StepHoja({
   // dentro (si no, su contenido quedaría debajo del pie).
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   useEffect(() => {
-    const show = Keyboard.addListener("keyboardDidShow", () => setKeyboardOpen(true));
+    const show = Keyboard.addListener("keyboardDidShow", () => {
+      typed.current = true;
+      setKeyboardOpen(true);
+    });
     const hide = Keyboard.addListener("keyboardDidHide", () => setKeyboardOpen(false));
     return () => {
       show.remove();
@@ -103,12 +112,28 @@ export function StepHoja({
     onIndexChange(next);
   };
 
+  // Un toque fuera sin querer no debe tirar lo escrito: atrás vuelve al paso anterior y, si
+  // hay algo a medias, hay que repetir el gesto para salir. La ✕ cierra siempre.
+  const onAway = (from: "fondo" | "atras"): boolean => {
+    if (locked) return false;
+    if (from === "atras" && i > 0) {
+      go(i - 1);
+      return true;
+    }
+    if (!typed.current && !dirty && (freeNav || i === 0)) return false;
+    if (Date.now() - warnedAt.current < 3500) return false;
+    warnedAt.current = Date.now();
+    toast.show({ label: from === "atras" ? "Pulsa atrás otra vez para salir sin guardar" : "Toca fuera otra vez para salir sin guardar", variant: "warning" });
+    return true;
+  };
+
   const entering = (dir === 1 ? SlideInRight : SlideInLeft).duration(STEP_IN).easing(easeOut);
 
   return (
     <Hoja
       open={open}
       onClose={onClose}
+      onAway={onAway}
       eyebrow={eyebrow}
       title={title}
       scroll={false}

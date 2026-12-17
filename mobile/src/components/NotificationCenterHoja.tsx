@@ -4,8 +4,6 @@
 // junto al configurador en línea de horarios silenciosos sincronizado con Web y Supabase.
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useRouter } from "expo-router";
-import type { Href } from "expo-router";
 import { useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useEffect, useMemo, useState } from "react";
@@ -42,9 +40,9 @@ import type {
   NotificationUrgency,
   UnifiedNotification,
 } from "@/lib/notifications";
+import { useOpenTarget } from "@/lib/open-target";
 import { hapticSuccess, hapticTap, usePortal } from "@/lib/portal-store";
 import { supabase } from "@/lib/supabase";
-import type { ActiveOverlay } from "@/lib/types";
 
 const URGENCY_SECTIONS: {
   key: NotificationUrgency;
@@ -101,7 +99,7 @@ export function DndConfigPanel({ compact = false }: { compact?: boolean }): JSX.
         </View>
         <View className="min-w-0 flex-1">
           <Text className="text-[13px] font-bold text-foreground">
-            {dndStatus.active ? "Modo silencioso activo" : "Recibiendo avisos"}
+            {dndStatus.active ? "Modo silencioso activo" : "Modo silencioso apagado"}
           </Text>
           <Text className="text-[11.5px] text-muted" numberOfLines={2}>
             {dndStatus.summary}
@@ -153,7 +151,7 @@ export function DndConfigPanel({ compact = false }: { compact?: boolean }): JSX.
       {/* Horario automático por turno */}
       <SwitchRow
         label="Horario silencioso automático"
-        description="Pausa avisos push fuera de tu turno laboral o en la noche"
+        description="Pausa los avisos fuera de tu turno o por la noche"
         value={dnd.enabled}
         onChange={(next) =>
           void apply(
@@ -268,7 +266,6 @@ export function NotificationCenterHoja({
   initialFilter?: string;
   initialOpenDnd?: boolean;
 }): JSX.Element {
-  const router = useRouter();
   const {
     data,
     activeEntry,
@@ -279,8 +276,6 @@ export function NotificationCenterHoja({
     dnd,
     dndStatus,
     closeOverlay,
-    openOverlay,
-    selectPortal,
     updateDnd,
     markSubmissionSeen,
     markAllSubmissionsSeen,
@@ -289,6 +284,7 @@ export function NotificationCenterHoja({
     openResourceUrl,
     refresh,
   } = usePortal();
+  const openTarget = useOpenTarget();
   const ng = useNegocio();
   const { toast } = useToast();
   const accent = useThemeColor("accent");
@@ -472,51 +468,6 @@ export function NotificationCenterHoja({
       void AsyncStorage.setItem(NOTIF_DISMISSED_KEY, JSON.stringify(capped)).catch(() => {});
       return new Set(capped);
     });
-  }
-
-  async function openTarget(item: UnifiedNotification): Promise<void> {
-    void hapticTap();
-    const t = item.target;
-    if (t.kind === "negocio") {
-      closeOverlay();
-      router.push({
-        pathname: "/negocio",
-        params: { s: t.section, id: t.id },
-      } as unknown as Href);
-      return;
-    }
-
-    let nextOverlay: ActiveOverlay = null;
-    if (t.kind === "portal-pieza") nextOverlay = { type: "pieza", id: t.id };
-    else if (t.kind === "portal-chat") {
-      nextOverlay = { type: "chat", target: t.target, targetId: t.targetId };
-    } else if (t.kind === "portal-enviar") {
-      nextOverlay = { type: "enviar", taskId: t.taskId ?? null };
-    } else if (t.kind === "portal-meeting") {
-      nextOverlay =
-        t.confirm && t.id ? { type: "confirmar-reunion", id: t.id } : { type: "reuniones" };
-    } else if (t.kind === "portal-doc") {
-      nextOverlay = { type: "documento", id: t.id };
-    } else if (t.kind === "portal-hilo") {
-      nextOverlay = { type: "hilo", target: t.target, id: t.id, title: t.title };
-    } else if (t.kind === "portal-task") {
-      const found =
-        t.clientId === data?.client.id ? data?.tasks.find((x) => x.id === t.id) ?? null : null;
-      nextOverlay = found
-        ? { type: "crear", kind: "task", task: found }
-        : studio
-          ? { type: "revisar" }
-          : { type: "enviar", taskId: t.id };
-    } else if (t.kind === "portal-open") {
-      nextOverlay = studio ? { type: "revisar" } : null;
-    }
-
-    if (t.clientId !== activeEntry?.client.id) {
-      await selectPortal(t.clientId, nextOverlay);
-      return;
-    }
-    if (nextOverlay) openOverlay(nextOverlay);
-    else closeOverlay();
   }
 
   async function runQuickAction(item: UnifiedNotification): Promise<void> {
@@ -777,7 +728,7 @@ export function NotificationCenterHoja({
                   return (
                     <ScalePressable
                       key={item.id}
-                      onPress={() => void openTarget(item)}
+                      onPress={() => void openTarget(item.target)}
                       scaleTo={0.985}
                       className="gap-2 rounded-2xl border border-border bg-surface-secondary p-3"
                     >

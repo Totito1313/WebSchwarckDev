@@ -1,8 +1,8 @@
 {
   "name": "mobile",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
-  "main": "expo-router/entry",
+  "main": "index.ts",
   "scripts": {
     "start": "expo start",
     "android": "expo run:android",
@@ -16,6 +16,7 @@
     "build:aab": "powershell -ExecutionPolicy Bypass -File scripts/build-android.ps1 -Target aab",
     "build:android-all": "powershell -ExecutionPolicy Bypass -File scripts/build-android.ps1 -Target both",
     "test:sync": "node --experimental-strip-types --no-warnings scripts/prueba-sync.mjs",
+    "test:calendario": "node --experimental-strip-types --no-warnings scripts/prueba-calendario.mjs",
     "test:ajustes": "node --experimental-strip-types --no-warnings scripts/prueba-ajustes.mjs"
   },
   "dependencies": {
@@ -25,6 +26,7 @@
     "@react-native-async-storage/async-storage": "^2.2.0",
     "@supabase/supabase-js": "^2.119.2",
     "expo": "~58.0.26",
+    "expo-background-task": "~58.0.15",
     "expo-blur": "~58.0.6",
     "expo-clipboard": "~58.0.4",
     "expo-constants": "~58.0.16",
@@ -35,6 +37,7 @@
     "expo-image-picker": "~58.0.10",
     "expo-linking": "~58.0.17",
     "expo-local-authentication": "~58.0.3",
+    "expo-notifications": "~58.1.12",
     "expo-print": "~58.0.9",
     "expo-router": "~58.0.32",
     "expo-secure-store": "~58.0.3",
@@ -43,6 +46,7 @@
     "expo-sqlite": "~58.0.18",
     "expo-status-bar": "~58.0.5",
     "expo-system-ui": "~58.0.7",
+    "expo-task-manager": "~58.0.16",
     "expo-web-browser": "~58.1.0",
     "heroui-native": "^1.1.1",
     "react": "19.3.0",
@@ -54,6 +58,7 @@
     "react-native-safe-area-context": "~5.11.1",
     "react-native-screens": "~4.30.1",
     "react-native-svg": "15.16.0",
+    "react-native-view-shot": "6.1.1",
     "react-native-webview": "14.0.1",
     "react-native-worklets": "0.13.0",
     "tailwind-merge": "^3.7.0",

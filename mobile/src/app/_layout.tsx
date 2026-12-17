@@ -7,6 +7,7 @@ import { Image, Text, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useUniwind } from "uniwind";
 
+import { AvisosBridge } from "@/components/Avisos";
 import { RootToastBridge } from "@/components/PortalToast";
 import { BiometricLockScreen } from "@/components/PortalUI";
 import { UpdateModal } from "@/components/UpdateModal";
@@ -77,6 +78,7 @@ function AppShell(): JSX.Element {
 
   return (
     <>
+      <AvisosBridge />
       <Stack
         screenOptions={{
           headerShown: false,

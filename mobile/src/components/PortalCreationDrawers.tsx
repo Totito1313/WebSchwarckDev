@@ -49,8 +49,12 @@ import {
   formatWeekDay,
   parseContactAction,
   todayIso,
+  contentFormatLabel,
 } from "@/lib/format";
 import { claudeInstructions, parseCalendar, parseNexusReport } from "@/lib/importers";
+import { AdjuntosField } from "@/components/Adjuntos";
+import type { Adjunto } from "@/components/Adjuntos";
+import { useOpciones } from "@/lib/opciones";
 import { formatFileSize, pickPortalMedia } from "@/lib/portal-media";
 import type { PickedPortalFile } from "@/lib/portal-media";
 import { usePortal } from "@/lib/portal-store";
@@ -1075,6 +1079,7 @@ function ReportDayFormHoja({ initialNexus = false }: { initialNexus?: boolean })
   const [lines, setLines] = useState<ReportLineDraft[]>([
     { id: 1, title: "", status: "done", minutes: "30" },
   ]);
+  const { nexus } = useOpciones();
   const [nexusOpen, setNexusOpen] = useState(initialNexus);
   const [nexusText, setNexusText] = useState("");
   const [step, setStep] = useState(0);
@@ -1212,33 +1217,35 @@ function ReportDayFormHoja({ initialNexus = false }: { initialNexus?: boolean })
       hint: "Escribe al menos una tarea",
       content: (
         <>
-          <CollapsibleSection
-            open={nexusOpen}
-            onToggle={() => setNexusOpen((v) => !v)}
-            title="Pegar reporte de Nexus"
-            icon="clipboard-outline"
-            badge={<Tone label="Auto" tone="accent" />}
-          >
-            <View className="gap-2.5">
-              <FieldBox
-                label="Texto copiado de Nexus"
-                value={nexusText}
-                onChangeText={setNexusText}
-                multiline
-                placeholder={
-                  "Reporte diario\nFecha: 2026-11-29\nTareas realizadas:\n- Diseño de carrusel\nPendientes:\n- Editar reel"
-                }
-              />
-              <View className="self-start">
-                <PillButton
-                  label="Analizar y cargar líneas"
-                  icon="sparkles-outline"
-                  size="sm"
-                  onPress={importFromNexus}
+          {nexus ? (
+            <CollapsibleSection
+              open={nexusOpen}
+              onToggle={() => setNexusOpen((v) => !v)}
+              title="Pegar reporte de Nexus"
+              icon="clipboard-outline"
+              badge={<Tone label="Auto" tone="accent" />}
+            >
+              <View className="gap-2.5">
+                <FieldBox
+                  label="Texto copiado de Nexus"
+                  value={nexusText}
+                  onChangeText={setNexusText}
+                  multiline
+                  placeholder={
+                    "Reporte diario\nFecha: 2026-11-29\nTareas realizadas:\n- Diseño de carrusel\nPendientes:\n- Editar reel"
+                  }
                 />
+                <View className="self-start">
+                  <PillButton
+                    label="Analizar y cargar líneas"
+                    icon="sparkles-outline"
+                    size="sm"
+                    onPress={importFromNexus}
+                  />
+                </View>
               </View>
-            </View>
-          </CollapsibleSection>
+            </CollapsibleSection>
+          ) : null}
 
           <DateField
             label="Día del reporte"
@@ -1605,6 +1612,14 @@ const FUNNEL_OPTIONS: {
 
 const VIDEO_DURATIONS = ["15 s", "20 s", "30 s", "45 s", "60 s", "90 s"];
 
+/** Lo que ya tiene subido una publicación, con su portada la primera. */
+function assetsOf(content?: PortalContent | null): Adjunto[] {
+  const list = (content?.assets ?? []).map((a) => (typeof a === "string" ? { path: a } : a)).filter((a) => a?.path || a?.url);
+  const cover = content?.image_url?.trim();
+  if (cover && !list.some((a) => (a.path || a.url) === cover)) list.unshift({ path: cover });
+  return list.map((asset) => ({ asset }));
+}
+
 function ContentFormHoja({
   content,
   preDate,
@@ -1632,7 +1647,7 @@ function ContentFormHoja({
 
   const [title, setTitle] = useState(content?.title || "");
   const [date, setDate] = useState(
-    content?.date || preDate || addDaysIso(todayIso(), studio ? 1 : 3)
+    content?.date || (preDate && (studio || preDate >= todayIso()) ? preDate : addDaysIso(todayIso(), studio ? 1 : 3))
   );
   const [time, setTime] = useState(content?.time?.slice(0, 5) || "18:00");
   const [channels, setChannels] = useState<string[]>(initialChannels);
@@ -1666,6 +1681,7 @@ function ContentFormHoja({
   );
   const [refInput, setRefInput] = useState("");
   const [link, setLink] = useState(content?.link || "");
+  const [adjuntos, setAdjuntos] = useState<Adjunto[]>(() => assetsOf(content));
   // Solo al editar: si el cambio (a «Revisión» o «Publicado») debe avisar.
   const [notify, setNotify] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -1789,6 +1805,7 @@ function ContentFormHoja({
         link: link.trim() || undefined,
         refs: allRefs.length > 0 ? allRefs : undefined,
         production: Object.keys(production).length > 0 ? production : undefined,
+        media: adjuntos,
         notify: studio ? notifyNow : false,
       });
       toast.show({
@@ -1846,6 +1863,19 @@ function ContentFormHoja({
   );
   const formatField = (
     <DropdownSelect label="Formato" options={FORMAT_OPTIONS} value={format} onChange={setFormat} />
+  );
+
+  const mediaField = (
+    <AdjuntosField
+      label="Imágenes y vídeos"
+      value={adjuntos}
+      onChange={(next) => {
+        setAdjuntos(next);
+        // Varias imágenes juntas son un carrusel; si luego lo cambia, se respeta.
+        if (!content && format === "post" && next.length > 1) setFormat("carrusel");
+      }}
+      hint={studio ? "La primera es la portada. En un carrusel, van en este orden." : "Sube fotos o un carrusel entero. Salen en el orden en que las elijas."}
+    />
   );
 
   const prodLabel = isVideo
@@ -2148,6 +2178,7 @@ function ContentFormHoja({
       icon: "paperclip",
       content: (
         <>
+          {mediaField}
           {refs.length > 0 ? (
             <View className="gap-1.5">
               {refs.map((r, i) => (
@@ -2242,6 +2273,7 @@ function ContentFormHoja({
             multiline
             placeholder="Qué se ve, qué dice, por qué ahora…"
           />
+          {mediaField}
           <FieldBox
             label="Un ejemplo que te guste (opcional)"
             value={refInput}
@@ -2351,6 +2383,7 @@ function ContentFormHoja({
       onClose={closeOverlay}
       eyebrow="Calendario de contenido"
       title={content ? "Editar publicación" : studio ? "Nueva publicación" : "Proponer publicación"}
+      dirty={adjuntos.some((a) => "file" in a)}
       steps={studio ? studioSteps : clientSteps}
       index={step}
       onIndexChange={setStep}
@@ -4610,7 +4643,7 @@ export function ImportCalendarHoja(): JSX.Element {
                   {[
                     formatShortDate(r.date),
                     r.time,
-                    r.format,
+                    contentFormatLabel(r.format),
                     (r.channels ?? []).map((c) => CHANNEL_META[c]?.label || c).join(", "),
                   ]
                     .filter(Boolean)

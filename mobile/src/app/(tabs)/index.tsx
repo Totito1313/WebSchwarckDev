@@ -43,6 +43,7 @@ import {
 } from "@/lib/format";
 import { NegocioHomeWidget } from "@/components/negocio/NegocioHomeWidget";
 import { SHORTCUT_CATALOG } from "@/lib/home-catalog";
+import { useOpciones } from "@/lib/opciones";
 import { activeRatingMonth } from "@/lib/portal-perms";
 import type { PortalPermKey } from "@/lib/portal-perms";
 import { usePortal } from "@/lib/portal-store";
@@ -79,6 +80,7 @@ export default function InicioScreen(): JSX.Element {
     cycleWorkStatus,
     pendingOutbox,
   } = usePortal();
+  const { nexus } = useOpciones();
 
   const accent = useThemeColor("accent");
   const muted = useThemeColor("muted");
@@ -406,13 +408,15 @@ export default function InicioScreen(): JSX.Element {
           }
           action={
             <View className="flex-row items-center gap-1.5">
-              <PillButton
-                label="Nexus"
-                icon="copy-outline"
-                size="sm"
-                variant="ghost"
-                onPress={() => openOverlay({ type: "crear", kind: "report", nexus: true })}
-              />
+              {nexus ? (
+                <PillButton
+                  label="Nexus"
+                  icon="copy-outline"
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => openOverlay({ type: "crear", kind: "report", nexus: true })}
+                />
+              ) : null}
               <PillButton
                 label="Reporte"
                 icon="add"

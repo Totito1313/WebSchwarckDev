@@ -217,7 +217,7 @@ export function getDndStatus(raw: DndPrefs | null | undefined, now = new Date())
       active: false,
       reason: null,
       untilLabel: null,
-      summary: "Avisos activos",
+      summary: "Nada silenciado",
     };
   }
 

@@ -22,7 +22,7 @@ import { runSignOutCleanups } from "./auth-cleanup";
 import { buildDemoPortals } from "./demo";
 import { todayIso } from "./format";
 import type { ImportedContentRow } from "./importers";
-import { clearPortalMediaCache, uploadPortalFile } from "./portal-media";
+import { clearPortalMediaCache, keepLocalPick, uploadPortalFile } from "./portal-media";
 import type { PickedPortalFile } from "./portal-media";
 import {
   countPortalOutbox,
@@ -57,6 +57,7 @@ import type {
   ChatRef,
   PortalComment,
   PortalContent,
+  PortalContentAsset,
   PortalDataset,
   PortalDocument,
   PortalEntry,
@@ -134,6 +135,12 @@ const EXTRA_TABLES: [keyof PortalDataset, string, boolean][] = [
   ["meetings", "created_at", false],
   ["ratings", "month", false],
 ];
+
+/** La portada de una publicación: su primera imagen. */
+const coverOf = (assets: PortalContentAsset[]): string | null => {
+  const first = assets.find((a) => a.kind !== "video");
+  return first?.path || first?.url || null;
+};
 
 export type PortalMode = "live" | "demo-client" | "demo-studio";
 
@@ -283,6 +290,8 @@ interface PortalContextValue {
     link?: string;
     refs?: { url: string; label?: string }[];
     production?: Record<string, unknown>;
+    /** Sus imágenes y vídeos, en orden. Sin decirlo, se quedan los que tenga. */
+    media?: ({ file: PickedPortalFile } | { asset: PortalContentAsset })[];
     status?: string;
     notify?: boolean;
   }) => Promise<void>;
@@ -2431,6 +2440,24 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
     [mode, mutateDemo, applyOptimistic, patchLive],
   );
 
+  /** Sube lo nuevo (en la demo se queda en el teléfono) y devuelve la lista como se guarda. */
+  const uploadContentMedia = useCallback(
+    async (media: ({ file: PickedPortalFile } | { asset: PortalContentAsset })[], clientId: string): Promise<PortalContentAsset[]> => {
+      // El cliente sube a sus entregas o, si no puede enviar, a su chat: es lo que le dejan las reglas.
+      const folder = studio ? "contenido" : can("send") || can("tasks.submit") ? "entregas" : "chat";
+      const out: PortalContentAsset[] = [];
+      for (const [order, m] of media.entries()) {
+        if ("asset" in m) out.push({ ...m.asset, order });
+        else {
+          const path = mode === "live" && user ? await uploadPortalFile({ clientId, userId: user.id, folder, file: m.file }) : keepLocalPick(m.file.uri);
+          out.push({ path, name: m.file.name, kind: m.file.kind === "video" ? "video" : "image", order });
+        }
+      }
+      return out;
+    },
+    [studio, can, mode, user],
+  );
+
   const createContent = useCallback(
     async ({
       id,
@@ -2453,6 +2480,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       link,
       refs,
       production,
+      media,
       status,
       notify = true,
     }: {
@@ -2476,11 +2504,13 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       link?: string;
       refs?: { url: string; label?: string }[];
       production?: Record<string, unknown>;
+      media?: ({ file: PickedPortalFile } | { asset: PortalContentAsset })[];
       status?: string;
       notify?: boolean;
     }): Promise<void> => {
       const current = dataRef.current;
       if (!current) return;
+      const assets = media ? await uploadContentMedia(media, current.client.id) : null;
       const chList = channels && channels.length > 0 ? channels : [channel];
       const baseRow = {
         client_id: current.client.id,
@@ -2503,6 +2533,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         link: link?.trim() || null,
         refs: refs && refs.length > 0 ? refs : [],
         production: production && Object.keys(production).length > 0 ? production : {},
+        ...(assets ? { assets, image_url: coverOf(assets) } : {}),
         status: status || (studio ? "review" : "idea"),
         notify,
       };
@@ -2556,7 +2587,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         }));
       }
     },
-    [mode, studio, mutateDemo, applyOptimistic, patchLive],
+    [mode, studio, mutateDemo, applyOptimistic, patchLive, uploadContentMedia],
   );
 
   const updateContent = useCallback(

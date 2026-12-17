@@ -173,30 +173,39 @@ export async function pickPortalMedia(
       ? await ImagePicker.launchCameraAsync(options)
       : await ImagePicker.launchImageLibraryAsync(options);
   if (res.canceled || !res.assets?.length) return null;
-  const a = res.assets[0];
+  return fromGallery(res.assets[0]);
+}
+
+/** Varias fotos y vídeos de la galería a la vez, en el orden en que se eligieron. */
+export async function pickPortalMany(limit: number): Promise<PickedPortalFile[]> {
+  const res = await ImagePicker.launchImageLibraryAsync({
+    mediaTypes: ["images", "videos"],
+    quality: 0.9,
+    allowsMultipleSelection: true,
+    orderedSelection: true,
+    selectionLimit: limit,
+  });
+  return res.canceled ? [] : (res.assets ?? []).slice(0, limit).map(fromGallery);
+}
+
+/** Lo que da la galería, ya con su nombre y su tipo, o el motivo por el que no vale. */
+function fromGallery(a: ImagePicker.ImagePickerAsset): PickedPortalFile {
   if (a.fileSize && a.fileSize > MAX_PORTAL_FILE_BYTES) {
     throw new Error("El archivo pasa de 50 MB. Compártelo mejor con un enlace de Drive.");
   }
   const isVid = a.type === "video" || String(a.mimeType || "").startsWith("video/");
-  const fallbackExt = isVid ? "mp4" : "jpg";
-  const name = a.fileName || `${isVid ? "video" : "foto"}-${Date.now()}.${fallbackExt}`;
+  const name = a.fileName || `${isVid ? "video" : "foto"}-${Date.now()}.${isVid ? "mp4" : "jpg"}`;
   const mime = portalMime(a.mimeType || (isVid ? "video/mp4" : "image/jpeg"), name);
   const problem = portalTypeProblem(mime);
   if (problem) throw new Error(problem);
-  return {
-    uri: a.uri,
-    name,
-    mime,
-    size: a.fileSize ?? undefined,
-    kind: inferPortalFileKind(mime, name),
-  };
+  return { uri: a.uri, name, mime, size: a.fileSize ?? undefined, kind: inferPortalFileKind(mime, name) };
 }
 
 /** Sube un archivo al bucket privado del portal vía FormData nativo con progreso real. */
 export async function uploadPortalFile(params: {
   clientId: string;
   userId: string;
-  folder: "entregas" | "recursos";
+  folder: "entregas" | "recursos" | "chat" | "contenido";
   file: PickedPortalFile;
   onProgress?: (ratio: number) => void;
 }): Promise<string> {
@@ -265,6 +274,14 @@ const pending = new Map<string, Promise<string | null>>();
 /** Solo URLs remotas http(s): nunca confiar en file: o data: guardados en la base. */
 const isRemoteHttp = (v: string): boolean => /^https?:\/\//i.test(v);
 
+/** La excepción: las fotos que esta persona acaba de elegir en la demo, que no se suben. */
+const ownPicks = new Set<string>();
+export function keepLocalPick(uri: string): string {
+  ownPicks.add(uri);
+  return uri;
+}
+const isReady = (v: string): boolean => isRemoteHttp(v) || ownPicks.has(v);
+
 /** Comprueba que una ruta relativa del bucket no contenga traversal ni esquemas inyectados. */
 export function isSafeStoragePath(v: string): boolean {
   if (!v || v.includes("..") || v.includes(":")) return false;
@@ -286,7 +303,7 @@ function cached(path: string): string | null {
 export async function signedUrl(path?: string | null): Promise<string | null> {
   const p = String(path || "").trim();
   if (!p) return null;
-  if (isRemoteHttp(p)) return p;
+  if (isReady(p)) return p;
   if (!isSafeStoragePath(p)) return null;
   const hit = cached(p);
   if (hit) return hit;
@@ -311,12 +328,12 @@ export async function signedUrl(path?: string | null): Promise<string | null> {
 /** Hook: la URL firmada de una ruta del bucket; null mientras llega o si no hay. */
 export function useStorageUrl(path?: string | null): string | null {
   const p = String(path || "").trim();
-  const validPath = Boolean(p) && (isRemoteHttp(p) || isSafeStoragePath(p));
-  const now = !validPath ? null : isRemoteHttp(p) ? p : cached(p);
+  const validPath = Boolean(p) && (isReady(p) || isSafeStoragePath(p));
+  const now = !validPath ? null : isReady(p) ? p : cached(p);
   const [state, setState] = useState<{ path: string; url: string | null }>({ path: p, url: now });
 
   useEffect(() => {
-    if (!validPath || isRemoteHttp(p) || cached(p)) return;
+    if (!validPath || isReady(p) || cached(p)) return;
     let alive = true;
     void signedUrl(p).then((url) => {
       if (alive) setState({ path: p, url });

@@ -237,6 +237,13 @@ export const CHANNEL_META: Record<string, { label: string; color: string }> = {
   referido: { label: "Referido", color: "#ff9800" },
 };
 
+const CONTENT_FORMATS: Record<string, string> = { reel: "Reel", post: "Post", carrusel: "Carrusel", historia: "Historia", video: "Vídeo", articulo: "Artículo" };
+/** El formato de una publicación para leerlo: se guarda la clave («post») y se enseña «Post». */
+export function contentFormatLabel(format?: string | null): string {
+  const f = String(format || "").trim();
+  return CONTENT_FORMATS[f.toLowerCase()] ?? (f ? f[0].toUpperCase() + f.slice(1) : "");
+}
+
 export const FUNNEL_META: Record<string, { label: string; color: string }> = {
   atraccion: { label: "Atracción", color: "#00b8d4" },
   autoridad: { label: "Autoridad", color: "#387aff" },

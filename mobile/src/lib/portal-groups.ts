@@ -1,6 +1,6 @@
 // Portales agrupados por cliente: los proyectos de un mismo cliente de Negocio
 // (portal_clients.crm_customer_id) van juntos, como los equipos de Linear. Así un
-// cliente con varias marcas o proyectos (Patryk BioHacker → Physio for Health) se
+// cliente con varias marcas o proyectos (Nutrición Boreal → Boreal Fisioterapia) se
 // ve anidado y se cambia de uno a otro sin cambiar de cuenta.
 
 import type { PortalEntry } from "./types";

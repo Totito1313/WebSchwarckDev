@@ -1,6 +1,6 @@
 # Ficha completa para Google Play Console — Schwarck · Mi proyecto
 
-> **Importante antes de subir:** usa **SIEMPRE** el archivo `Schwarck-Portal-v1.1.0-play.aab` (compilado con `-PschwarckDist=play`). **No** subas el APK `direct` a Google Play: la edición `play` elimina el permiso `REQUEST_INSTALL_PACKAGES` y todo el código de descarga/instalación de APK para cumplir las políticas de Google Play (Abuso de dispositivos y redes).
+> **Importante antes de subir:** usa **SIEMPRE** el archivo `Schwarck-Portal-v1.2.0-play.aab` (compilado con `-PschwarckDist=play`). **No** subas el APK `direct` a Google Play: la edición `play` elimina el permiso `REQUEST_INSTALL_PACKAGES` y todo el código de descarga/instalación de APK para cumplir las políticas de Google Play (Abuso de dispositivos y redes).
 
 ---
 
@@ -10,7 +10,7 @@
 | --- | --- |
 | **Application ID / Package name** | `com.schwarckdev.portal` |
 | **Nombre de la app** (máx. 30 caracteres) | `Schwarck · Mi proyecto` *(22 caracteres)* |
-| **Versión inicial** | `1.1.0` (`versionCode: 2`) |
+| **Versión inicial** | `1.2.0` (`versionCode: 3`) |
 | **Idioma predeterminado** | Español (España) `es-ES` o Español (Latinoamérica) `es-419` |
 | **Tipo** | Aplicación |
 | **Precio** | Gratis |
@@ -69,6 +69,8 @@ Esta aplicación está dirigida a clientes de Schwarck Developer y al equipo del
 Primera publicación de Schwarck · Mi proyecto en Google Play:
 • Resumen de proyecto, cronología diaria y avisos del estudio.
 • Calendario de marketing con vista previa de imágenes, galería completa y aprobación de piezas.
+• Avisos en el teléfono de lo nuevo en tu proyecto y de tus reuniones.
+• Propón publicaciones con tus propias fotos y comparte cada pieza como imagen.
 • Gestión de peticiones, entregas, recursos y documentos.
 • Modo claro, modo oscuro AMOLED, bloqueo biométrico y modo demo integrado.
 ```
@@ -89,7 +91,7 @@ Primera publicación de Schwarck · Mi proyecto en Google Play:
 - **Instrucciones para el revisor de Google** *(recomendado crear además una cuenta de prueba en `Portal › Accesos`, p. ej. `reviewer@schwarckdev.com`, con un portal de muestra)*:
   - **Opción A (más rápida, ya integrada):**
     - Nombre: `Acceso Demo cliente`
-    - Instrucciones: `No se requiere cuenta para revisar la interfaz: en la pantalla de inicio de sesión, toca "Probar demo cliente" (o "Demo estudio"). Si prefieres probar con sesión real en servidor, usa las credenciales de abajo.`
+    - Instrucciones: `No se requiere cuenta para revisar la interfaz: en la pantalla de inicio de sesión, toca "Cliente" (o "Estudio") en «O explora el portal sin cuenta». Si prefieres probar con sesión real en servidor, usa las credenciales de abajo.`
   - **Opción B (recomendada junto con A):** crea un usuario de prueba en `Portal de clientes › Accesos` con rol `Miembro` o `Solo lectura` en un portal de ejemplo y pega aquí su correo y contraseña (mantén esa cuenta activa durante toda la revisión).
 
 ### 4.4 Clasificación de contenido (IARC)

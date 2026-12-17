@@ -37,7 +37,7 @@ export function fileUrlOf(f: { id: string; bucket?: string; path?: string; local
 }
 
 /** Un `storage://…` firmado (una hora); lo demás, tal cual. */
-async function resolveUrl(url: string): Promise<string | null> {
+export async function resolveUrl(url: string): Promise<string | null> {
   const st = parseStorageUri(url);
   if (st) return signStorage(st.bucket, st.path);
   return /^https?:\/\//i.test(url) ? url : `${NEGOCIO_ORIGIN}${url}`;

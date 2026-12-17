@@ -283,7 +283,7 @@ export function SpaceHoja({ id, parentId }: { id?: string | null; parentId?: str
         </View>
       }
     >
-      <FieldBox label="Nombre" required value={sp.name} onChangeText={(v) => change({ name: v })} placeholder="Global Talent Connections" maxLength={120} error={err || undefined} />
+      <FieldBox label="Nombre" required value={sp.name} onChangeText={(v) => change({ name: v })} placeholder="Grupo Boreal" maxLength={120} error={err || undefined} />
       <FieldBox
         label="Clave"
         value={sp.key}

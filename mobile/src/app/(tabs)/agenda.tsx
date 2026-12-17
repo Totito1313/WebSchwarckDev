@@ -10,7 +10,7 @@ import { ProjectHeader } from "@/components/ProjectHeader";
 import { ScreenEmbed } from "@/components/ScreenEmbed";
 import { WEEK_SHORT, addMinutes, dayKey, fromDayTime, hhmm } from "@/lib/agenda";
 import type { AgendaEvent, AgendaView } from "@/lib/agenda";
-import { CHANNEL_META } from "@/lib/format";
+import { CHANNEL_META, contentFormatLabel } from "@/lib/format";
 import type { PortalPermKey } from "@/lib/portal-perms";
 import { usePortal } from "@/lib/portal-store";
 import type { PortalDataset } from "@/lib/types";
@@ -64,7 +64,7 @@ function eventsOf(
         status: c.status === "idea" ? "unconfirmed" : "confirmed",
         readOnly: !studio || c.status === "published",
         noResize: true,
-        subtitle: c.format || undefined,
+        subtitle: contentFormatLabel(c.format) || undefined,
       });
     }
   }

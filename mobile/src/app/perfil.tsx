@@ -1,4 +1,5 @@
 import { useRouter } from "expo-router";
+import type { Href } from "expo-router";
 import { ScrollShadow, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useEffect, useState } from "react";
@@ -21,11 +22,14 @@ import {
   hexWithAlpha,
 } from "@/components/PortalUI";
 import type { IoniconName } from "@/components/PortalUI";
+import { AvisosPanel } from "@/components/Avisos";
+import { NgList, NgRow } from "@/components/negocio/NegocioKit";
 import { DndConfigPanel } from "@/components/NotificationCenterHoja";
 import { checkForUpdate, getAppBuildInfo } from "@/lib/app-updater";
 import type { AppBuildInfo } from "@/lib/app-updater";
 import { formatDateTime } from "@/lib/format";
 import { NOTIFICATION_CATEGORIES } from "@/lib/notifications";
+import { setOpcion, useOpciones } from "@/lib/opciones";
 import { usePortal } from "@/lib/portal-store";
 import type { ThemePref } from "@/lib/types";
 import { useToast } from "@/components/PortalToast";
@@ -44,6 +48,8 @@ export default function PerfilScreen(): JSX.Element {
   const accent = useThemeColor("accent");
   const muted = useThemeColor("muted");
 
+  const { nexus } = useOpciones();
+  const toNegocio = (params: Record<string, string>) => router.push({ pathname: "/negocio", params } as unknown as Href);
   const {
     activeEntry,
     data,
@@ -483,7 +489,10 @@ export default function PerfilScreen(): JSX.Element {
           description={dndStatus.summary}
         >
           <View className="gap-4">
-            <DndConfigPanel />
+            <AvisosPanel />
+            <View className="border-t border-border pt-3">
+              <DndConfigPanel />
+            </View>
 
             {!studio ? (
               <View className="gap-2.5 border-t border-border pt-3">
@@ -513,6 +522,23 @@ export default function PerfilScreen(): JSX.Element {
             ) : null}
           </View>
         </Widget>
+
+        {studio ? (
+          <Widget title="Herramientas del estudio" description="Enciende solo lo que uses">
+            <SwitchRow
+              label="Pegar de Nexus"
+              description="En el menú de crear y en el reporte del día"
+              value={nexus}
+              onChange={(next) => setOpcion("nexus", next)}
+            />
+            <View className="mt-2">
+              <NgList>
+                <NgRow icon="calendar" color="#7c4dff" title="Calendario de la empresa" description="Cobros, tareas, seguimientos, entregas y publicaciones" onPress={() => toNegocio({ s: "calendario" })} />
+                <NgRow icon="globe" color="#0071bc" title="Conexiones y servidor" description="Si todo responde y qué está conectado por MCP" onPress={() => toNegocio({ s: "minegocio", id: "conexiones" })} />
+              </NgList>
+            </View>
+          </Widget>
+        ) : null}
 
         <Widget title="Seguridad y sincronización" description="Sesión cifrada en Keystore">
           <View className="gap-3">

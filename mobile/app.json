@@ -2,7 +2,7 @@
   "expo": {
     "name": "Schwarck · Mi proyecto",
     "slug": "schwarck-portal",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "schwarckportal",
@@ -19,7 +19,7 @@
     },
     "android": {
       "package": "com.schwarckdev.portal",
-      "versionCode": 2,
+      "versionCode": 3,
       "allowBackup": false,
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW"
@@ -28,7 +28,11 @@
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#050a0e"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.CAMERA"
+      ]
     },
     "plugins": [
       "expo-router",
@@ -59,6 +63,14 @@
         "expo-local-authentication",
         {
           "faceIDPermission": "Permite usar biometría para desbloquear tu portal Schwarck."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/notification-icon.png",
+          "color": "#00b8d4",
+          "defaultChannel": "general"
         }
       ]
     ],
