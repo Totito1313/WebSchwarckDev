@@ -37,6 +37,25 @@ npm run start
   ```
   Luego abre la carpeta generada `mobile/android` directamente en **Android Studio** (o compila un APK/AAB con EAS Build: `npx eas build -p android --profile preview`).
 
+## Compilar para distribución Android (APK directo vs Google Play AAB)
+
+La app tiene dos variantes controladas por `-PschwarckDist` (ver `plugins/with-app-updater.js` y `scripts/build-android.ps1`):
+
+- **`direct` (APK):** incluye `REQUEST_INSTALL_PACKAGES`, `UpdaterFileProvider` y el descargador nativo HTTPS con verificación SHA-256. Al abrir, consulta `https://schwarckdev.com/api/portal-app/version` y guía la descarga e instalación.
+- **`play` (AAB):** elimina `REQUEST_INSTALL_PACKAGES` (`tools:node="remove"`) y compila un stub vacío sin bytecode de instalación de APK para cumplir las políticas de Google Play.
+
+```powershell
+cd mobile
+npm run build:apk          # Genera Schwarck-Portal-vX.Y.Z-direct.apk en el Escritorio e imprime sha256 y sizeBytes
+npm run build:aab          # Genera Schwarck-Portal-vX.Y.Z-play.aab para Google Play
+npm run build:android-all  # Genera ambos
+```
+
+- Requiere `mobile/android/keystore.properties` y `mobile/android/app/schwarck-release.jks` (ambos fuera de Git).
+- Antes de compilar una versión nueva, sube `version` y `android.versionCode` en `app.json`, `version` en `package.json` y `versionCode`/`versionName` en `android/app/build.gradle`.
+- Para publicar una actualización directa: sube el `.apk` a un enlace HTTPS directo (Cloudflare R2 o un release público de GitHub; supera el tope de 25 MB de Cloudflare Workers) y regístralo en `https://schwarckdev.com/apps/` → **App Portal (APK)**.
+- Para subir a Google Play Console, la ficha completa está en `mobile/GOOGLE_PLAY_FICHA.md` y la política de privacidad en `https://schwarckdev.com/portal/privacidad/`.
+
 ## Cómo sacar la app de iOS sin un Mac
 
 La app es la misma para Android e iOS. Para iPhone se compila en los servidores de Expo (EAS Build), así que no hace falta un Mac. Lo que sí pide Apple es una cuenta de desarrollador.

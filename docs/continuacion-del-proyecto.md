@@ -4,7 +4,7 @@ Este es el documento principal. Es para quien siga el desarrollo, sea una person
 
 **Si vas a tocar una pantalla, empieza por «Reglas de diseño de la interfaz».**
 
-Escrito el 12 de diciembre de 2026 sobre `main`, commit `b0ad0d0`.
+Escrito el 12 de diciembre de 2026 sobre `main`, commit `b0ad0d0`. Última actualización: **16 de diciembre de 2026** sobre `main`, commit `e8344a2`.
 
 ## Prompt para empezar una sesión nueva
 
@@ -39,9 +39,9 @@ Un sistema para llevar el estudio: clientes, documentos, proyectos, tareas, hora
 | Pieza | Carpeta | Estado |
 |---|---|---|
 | Aplicación de Windows, en Rust con GPUI | `desktop/` | Activa. Es donde se trabaja ahora |
-| Aplicación de teléfono, en React Native con Expo | `mobile/` | Activa. Desde el 13 de diciembre hace lo mismo que el escritorio, todo por Supabase |
+| Aplicación de teléfono, en React Native con Expo | `mobile/` | Activa (`v1.1.0`, `versionCode 2`). Dos salidas Android: `direct` (APK con autoactualización) y `play` (AAB limpio para Google Play) |
 | Base de datos, entradas, archivos y funciones | `supabase/` | Activa. Proyecto `zblcnysojrogwbflived` |
-| La web: portada, páginas de las apps y documentos públicos | `src/`, `index.html`, `worker/` | Congelada. Solo se corrige lo que se rompa |
+| La web: portada, páginas de las apps y documentos públicos | `src/`, `index.html`, `portal/`, `worker/` | Panel `/admin/negocio/` congelado. Activos: `/documento/#token`, `/cliente-nuevo/` (con `verifyOtp`), `/portal/privacidad/` y `/apps/` (pestaña **App Portal (APK)** + `/api/portal-app/version`) |
 | Lo que comparten las aplicaciones | `shared/` | `sync-contract.json` y los casos de prueba de las cuentas |
 
 **La decisión de fondo:** la web dejó de ser el panel. Supabase es el puente y las dos aplicaciones son las que se usan. Cada una guarda primero en su propio equipo y después sincroniza.
@@ -168,7 +168,7 @@ Las mismas reglas, con HeroUI Native. Los menús se abren como hoja desde abajo 
 3. **Permiso expreso cada vez** para publicar funciones de Supabase, aplicar migraciones o borrar datos. Un «sí» vale para esa vez, no para la siguiente.
 4. **Git con cuidado.** Se añaden rutas concretas. Nunca `git add -A`, `git add .`, `git stash`, `git checkout --` ni `git reset --hard`. Nunca se sube `desktop/target/`.
 5. **`docs/continuar-con-neon.md` no se toca** ni se sube: es del dueño.
-6. **`mobile/` se ha dejado sin tocar** durante el trabajo del escritorio. Antes de empezar ahí, confírmalo con él.
+6. **`mobile/`** volvió a tocarse el 16 de diciembre (miniaturas/galería en `MarketingScreen` y `PortalOverlays`, módulo nativo `AppUpdater` con separación `direct`/`play` y `v1.1.0`). Antes de tocar su código nativo, confirma con el dueño y recuerda actualizar también `mobile/plugins/android-updater/` porque `mobile/android/` está en `.gitignore`.
 7. **Nada de datos de demostración** en la aplicación de verdad. Los de las capturas viven solo en las pruebas.
 8. **Cero emojis** en el código y en la interfaz: solo iconos del kit.
 9. **El repositorio es público.** Ni contraseñas, ni llaves, ni correos, ni datos de clientes.
@@ -185,7 +185,7 @@ cargo check --workspace --all-targets --offline
 cargo test --workspace --offline
 ```
 
-Hoy pasan 293 pruebas. Para compilar el `.exe` y dejarlo en el Escritorio de Windows (unos 7 minutos):
+Hoy pasan **298 pruebas** (`schwarck-core` 158, `schwarck-desktop` 94, `ui_metrics_guard` 4, `schwarck-pdf` 6, `schwarck-ui` 36). Para compilar el `.exe` y dejarlo en el Escritorio de Windows (unos 7–9 minutos):
 
 ```powershell
 & ".\desktop\scripts\package-windows.ps1"
@@ -203,6 +203,23 @@ SCHWARCK_SHOTS="ruta/para/las/capturas" SCHWARCK_SHOTS_W=1700 SCHWARCK_SHOTS_ONL
 ```
 
 `SCHWARCK_SHOTS_ONLY` filtra por el principio del nombre. Con `SCHWARCK_SHOTS_H=850` la ventana mide ese alto, para ver una ventana emergente como en una pantalla de verdad. Mira siempre también un ancho estrecho (1000). Los nombres están en `shots.rs`.
+
+### El teléfono (APK directo vs AAB Google Play)
+
+Desde `mobile/`:
+
+```powershell
+npm run typecheck
+npm run test:sync
+npm run test:ajustes
+npm run build:apk          # Schwarck-Portal-vX.Y.Z-direct.apk (con autoactualización, en el Escritorio)
+npm run build:aab          # Schwarck-Portal-vX.Y.Z-play.aab (para Google Play, sin REQUEST_INSTALL_PACKAGES)
+npm run build:android-all  # Ambos
+```
+
+- **Nunca subas el APK `direct` a Google Play:** solo la variante `play` (`-PschwarckDist=play`) omite `REQUEST_INSTALL_PACKAGES` y el bytecode de descarga/instalación de APK.
+- Al subir versión, actualiza `version` y `android.versionCode` en `mobile/app.json`, `version` en `mobile/package.json` y `versionCode`/`versionName` en `mobile/android/app/build.gradle`.
+- Como Cloudflare Workers tiene un tope de 25 MB por archivo y el APK pesa ~58 MB, el `.apk` se sube a un enlace HTTPS directo (Cloudflare R2 o un release público de GitHub) y su versión/URL/SHA-256 se publican desde `https://schwarckdev.com/apps/` → **App Portal (APK)**.
 
 ### Las funciones y la web
 
@@ -247,7 +264,7 @@ Es la referencia de cómo tienen que ser los demás tableros. Sus archivos:
 
 | Archivo | Qué hay |
 |---|---|
-| `schwarck-desktop/src/views.rs` | La pantalla (`render_home`), el catálogo de sus 24 widgets (`HOME_WIDGETS_CATALOG`), la disposición de fábrica (`HOME_BOARD`) y el dibujo de cada widget (`render_home_widget_slot`) |
+| `schwarck-desktop/src/views.rs` | La pantalla (`render_home`), el catálogo de sus 25 widgets (`HOME_WIDGETS_CATALOG`, incluido `pinned_pages`), la disposición de fábrica (`HOME_BOARD`) y el dibujo de cada widget (`render_home_widget_slot`) |
 | `schwarck-desktop/src/board.rs` | El motor de los tableros: arrastrar, cambiar de tamaño, quitar, añadir y restablecer. Lo comparten Inicio, Marketing y el Portal |
 | `schwarck-desktop/src/widget_grid.rs` | Los mandos que salen al personalizar |
 | `schwarck-ui/src/widgets/` | Los tamaños, las densidades, las filas que llenan el alto y la colocación |
@@ -268,7 +285,7 @@ Para añadir un widget a Inicio: una línea en `HOME_WIDGETS_CATALOG`, su dibujo
 | Ventas | Propuestas, cotizaciones y facturas | `documents.rs`, `doc_editor.rs`, `doc_sheet.rs`, `doc_panels.rs` | `editor.rs`, `finance.rs` |
 | Ventas | Catálogo | `servicios_view.rs` | `catalog.rs` |
 | Trabajo | Proyectos | `projects.rs` | `work.rs` |
-| Trabajo | Tareas | `tasks.rs`, `task_page.rs` | `work.rs` |
+| Trabajo | Tareas | `tasks.rs`, `task_page.rs`, `task_modal.rs` | `work.rs` |
 | Trabajo | Horas | `hours.rs` | `work.rs` |
 | Trabajo | Páginas | `pages_view.rs`, `richtext.rs` | `pages.rs` |
 | Dinero | Cobros y gastos | `dinero_view.rs` | `dinero.rs` |
@@ -300,9 +317,11 @@ La barra de arriba, las ventanas y los menús están en `main.rs`.
 
 ### El guardián
 
-`desktop/crates/schwarck-desktop/tests/ui_metrics_guard.rs` cuenta las piezas dibujadas a mano y falla si suben. Los topes de hoy: `div()` 2705, `px()` 2189, colores sueltos 0 y alturas fijas 98. Si falla, usa una pieza del kit en vez de subir el tope. Al cerrar un trabajo, baja los topes a lo medido.
+`desktop/crates/schwarck-desktop/tests/ui_metrics_guard.rs` cuenta las piezas dibujadas a mano y falla si suben. Los topes de hoy: `div()` 2684 (medido 2657), `px()` 2022 (medido 2007), colores sueltos 0 y alturas fijas 75 (medido 73). Si falla, usa una pieza del kit (como `pages_ui.rs` o `work_ui.rs`) en vez de subir el tope. Al cerrar un trabajo, baja los topes a lo medido.
 
 ### Trampas de GPUI ya pagadas
+
+- **Nunca uses `.hidden().group_hover(..., |s| s.flex())`:** cambiar `display: none` a `flex` en hover salta `prepaint` de los hijos y cierra la app con `0xc0000409` (`gpui-pre-0.3.15/src/element.rs:571: must call prepaint before paint`). Mantén siempre `.flex()` y anima `opacity(0.0 -> 1.0)` (como `table_col_head_row`). Los pánicos se guardan en `%LOCALAPPDATA%\Schwarck\crash.log`.
 
 - Las esquinas redondeadas no recortan a los hijos: las imágenes y los fondos necesitan las suyas.
 - Dos `.hover()` en el mismo elemento cierran el programa en las pruebas.
@@ -335,10 +354,10 @@ Las pruebas `round_trip_tests` de `sync.rs` montan un servidor de mentira que ca
 | Función | Para qué | Versión |
 |---|---|---|
 | `negocio-mcp` | El conector MCP, con 86 herramientas para toda la app, cada parte en su archivo; cada conexión con sus permisos | 9 |
-| `negocio-api` | La API con llaves para otras aplicaciones | 1 |
-| `portal` | Cuentas y avisos del portal de clientes | 6 |
-| `portal-mcp` | El conector para IA de cada portal | 3 |
-| `public-doc` | La página pública de cada documento | 2 |
+| `negocio-api` | La API con llaves para otras aplicaciones | 2 |
+| `portal` | Cuentas, enlaces mágicos (`token_hash`) y avisos del portal de clientes | 7 |
+| `portal-mcp` | El conector para IA de cada portal | 4 |
+| `public-doc` | La página pública de cada documento | 3 |
 
 - Las cinco van con `verify_jwt` apagado: cada una comprueba su propia llave.
 - Las tablas del estudio empiezan por `crm_` y las del portal por `portal_`. Todas tienen reglas de acceso por fila.
@@ -357,6 +376,7 @@ Cómo usar el conector y la API está en `docs/guia-ia-negocio.md`.
 - La sincronización automática del escritorio.
 - El conector para IA crea y cambia campañas (13 de diciembre, versión 4).
 - Conexiones con permisos y Marketing completo por MCP (14 de diciembre): cada IA o app con su llave `nk_…` y lo que puede tocar, creada en Mi negocio › Conexiones del escritorio o del teléfono. El conector sube logos, imágenes y vídeos a las marcas y al calendario, aprueba, programa y publica cuando el dueño lo pide, apunta resultados y borra solo con su permiso y su confirmación. El teléfono ya enseña el logo de las marcas, la portada en el calendario y las imágenes y vídeos de cada publicación y marca.
+- **Entrega del 16 de diciembre (`eb193e0`..`e8344a2`):** campañas Meta Ads con importación CSV, calendario Marca-Portal unificado (`20261216120000_unify_brand_portal_calendar.sql`), modal de Cliente en 2 columnas, pop-up del temporizador en la barra superior centrado dinámicamente, paneles animados del editor de documentos, corrección del crash de Páginas (`0xc0000409`), transferencia automática y manual de calendario/imágenes Marca → Portal, miniaturas y galería de imágenes en la APK, áreas de texto redimensionables, acordeón continuo en Portal › Accesos y enlaces mágicos con `token_hash` (`portal` v7 + `verifyOtp`), 8 bloques ricos en Páginas y widget `Páginas fijadas` en Inicio, rediseño de Tareas (vista Resumen, asistente flotante de 5 pasos, modal de detalle, recurrencia, resúmenes del día y avisos manuales/opcionales al portal), enlace Dinero-Ventas + gastos recurrentes explícitos + modal **Estado de negocio** con PDF, y sistema de autoactualización APK (`v1.1.0`, variante `direct` vs `play` AAB para Google Play, panel `/apps/` → **App Portal (APK)**, `/portal/privacidad/` y `mobile/GOOGLE_PLAY_FICHA.md`).
 
 El detalle de cada entrega, con sus archivos y su commit, está en `PLAN_IMPLANTACION.md`, sección 6.
 
@@ -370,6 +390,10 @@ Solo lo puede hacer el dueño. Nada de esto se ha visto funcionar fuera de las p
 - El conector: crear una publicación, cambiarla y quitarla.
 - La API: crear una llave y hacer la primera petición.
 - Que los cambios hechos en el ordenador lleguen al teléfono, y al revés.
+- Tras desplegar `main` en Cloudflare: comprobar `/portal/privacidad/`, `GET /api/portal-app/version`, la pestaña **App Portal (APK)** en `/apps/`, y un enlace de acceso de `Portal › Accesos` (`?token_hash=...&type=magiclink`). En Supabase Auth → URL Configuration, fijar `Site URL = https://schwarckdev.com`.
+- En portales ya existentes previos al 16 dic: pulsar **Transferir calendario** una vez para copiar sus publicaciones e imágenes del bucket `negocio` al bucket `portal`.
+- Instalar `Schwarck-Portal-v1.1.0-direct.apk` (base con autoactualizador) y/o subir `Schwarck-Portal-v1.1.0-play.aab` a Google Play Console siguiendo `mobile/GOOGLE_PLAY_FICHA.md`.
+- Pendiente menor de contrato/paridad: añadir a `shared/sync-contract.json` (y luego a `mobile/` si se necesita edición móvil) los campos JSONB nuevos del 16 dic (`Page.pinnedHome`, `Project.notifyMode`, `Task.currency`, `Task.recurrence`, `Task.notifyMode`, `Task.lastNotifiedAt`, `Expense.recurrence`).
 
 ### 2. Las correcciones de su revisión
 
@@ -432,5 +456,6 @@ Cada parte suma sus permisos a `api_keys::SCOPES` del escritorio y a `ALL_SCOPES
 | `docs/api-negocio.md` | Solo la API |
 | `desktop/PLAN_UX_COMPONENTES.md` | El kit, sus reglas y la lista de errores que cerró cada fase |
 | `desktop/NOTA_TRASPASO.md` | Cómo se hizo cada pantalla del escritorio. Es del 11 de diciembre: lo que dice de atajos y de lo pendiente ya cambió |
-| `mobile/README.md` | Cómo compilar el teléfono |
+| `mobile/README.md` | Cómo compilar el teléfono (APK directo, AAB Google Play e iOS) |
+| `mobile/GOOGLE_PLAY_FICHA.md` | Ficha completa, textos, Seguridad de datos y requisitos para Google Play Console |
 | `README.md` | La web y cómo se publica |
