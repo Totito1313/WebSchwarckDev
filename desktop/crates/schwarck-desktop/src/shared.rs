@@ -357,6 +357,13 @@ pub fn photo_fill(app: &SchwarckApp, uri: &str, r: Corners<Pixels>) -> Option<An
     Some(gpui::StyledImage::object_fit(img, gpui::ObjectFit::Cover).into_any_element())
 }
 
+/// La imagen guardada en `uri`, ajustada entera sin recortar (p. ej. firma dibujada).
+pub fn photo_contain(app: &SchwarckApp, uri: &str, max_w: f32, max_h: f32) -> Option<AnyElement> {
+    let path = app.local_copy_of(uri)?;
+    let img = gpui::img(path).max_w(px(max_w)).max_h(px(max_h));
+    Some(gpui::StyledImage::object_fit(img, gpui::ObjectFit::Contain).into_any_element())
+}
+
 /// La foto de un servicio en miniatura; sin ella, su icono.
 pub fn photo_tile(app: &SchwarckApp, uri: &str, side: f32, p: Palette) -> Div {
     let r = px((side * 0.35).min(Radius::Card.f32()));

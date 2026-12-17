@@ -12,7 +12,7 @@ use crate::{
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Bounds, BoxShadow, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled, canvas, div, point, px,
+    ParentElement, Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled, canvas, div, point, px, relative,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -1128,6 +1128,26 @@ pub fn paper_clean_header(
     fallback_initial: impl Into<SharedString>,
     logo_size: f32,
 ) -> Div {
+    let title_el = div()
+        .text_color(color_from_hex(accent_hex))
+        .text_size(px(26.0))
+        .line_height(px(30.0))
+        .font_weight(FontWeight::EXTRA_BOLD)
+        .child(title.into())
+        .into_any_element();
+    paper_clean_header_with(None, title_el, number, logo_el, fallback_initial, logo_size)
+}
+
+/// Variante de [`paper_clean_header`] que acepta un epígrafe opcional y un elemento de título
+/// personalizado (p. ej. el campo editable del título de una propuesta).
+pub fn paper_clean_header_with(
+    eyebrow: Option<&'static str>,
+    title_el: AnyElement,
+    number: impl Into<SharedString>,
+    logo_el: Option<AnyElement>,
+    fallback_initial: impl Into<SharedString>,
+    logo_size: f32,
+) -> Div {
     let ink = color_from_hex(0x16181b);
     let faint = color_from_hex(0x9aa1a8);
     let sz = logo_size.clamp(36.0, 68.0);
@@ -1157,38 +1177,35 @@ pub fn paper_clean_header(
             .child(fallback_initial.into())
             .into_any_element()
     };
+    let mut left = div().flex_1().min_w_0().flex().flex_col().gap(px(5.0));
+    if let Some(tag) = eyebrow {
+        left = left.child(
+            div()
+                .text_color(faint)
+                .text_size(px(11.0))
+                .font_weight(FontWeight::BOLD)
+                .child(tag.to_uppercase()),
+        );
+    }
+    left = left.child(title_el).child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .text_size(px(14.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(ink)
+            .child(div().text_color(faint).child("#"))
+            .child(number.into()),
+    );
     div()
         .w_full()
         .mb(px(28.0))
         .flex()
         .items_start()
         .justify_between()
-        .gap(px(16.0))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .text_color(color_from_hex(accent_hex))
-                        .text_size(px(26.0))
-                        .line_height(px(30.0))
-                        .font_weight(FontWeight::EXTRA_BOLD)
-                        .child(title.into()),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .text_size(px(14.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(ink)
-                        .child(div().text_color(faint).child("#"))
-                        .child(number.into()),
-                ),
-        )
+        .gap(px(20.0))
+        .child(left)
         .child(badge)
 }
 
@@ -1248,13 +1265,143 @@ pub fn paper_gallery_tile(
         .child(div().absolute().top(px(6.0)).right(px(6.0)).child(del_el))
 }
 
-/// Fila con línea inferior sutil para los campos de «De» y «Facturar a» en el diseño limpio.
+/// Fila para los campos de «De» y «Facturar a»: espaciado limpio sin líneas horizontales ruidosas
+/// (el campo se resalta suavemente al pasar el cursor o al enfocarlo, como en la web).
 pub fn paper_underlined_field(el: AnyElement, underlined: bool) -> Div {
     let mut d = div().w_full().min_w_0().child(el);
     if underlined {
-        d = d.pb(px(2.0)).mb(px(4.0)).border_b_1().border_color(color_from_hex(0xe6eaee));
+        d = d.pb(px(1.0));
     }
     d
+}
+
+/// Contenedor de «De» / «Preparada para» / «Fechas» con separación equilibrada y divisor inferior.
+pub fn paper_parties_row(from_col: Div, to_col: Div, dates_col: Div) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .items_stretch()
+        .gap(px(36.0))
+        .pb(px(22.0))
+        .mb(px(28.0))
+        .border_b_1()
+        .border_color(color_from_hex(0xe6eaee))
+        .child(from_col)
+        .child(to_col)
+        .child(dates_col)
+}
+
+/// Tarjeta de firma o rechazo del cliente dentro de la hoja de papel blanca.
+pub fn paper_accept_card(
+    ok: bool,
+    heading: impl Into<SharedString>,
+    body_el: Option<AnyElement>,
+    subtitle: impl Into<SharedString>,
+) -> Div {
+    let (tone_hex, bg_hex, border_a) = if ok { (0x1f9d46, 0xf4fbf6, 0.40) } else { (0xe0352b, 0xfdf5f4, 0.35) };
+    let mut card = div()
+        .w_full()
+        .border_1()
+        .border_color(color_from_hex(tone_hex).opacity(border_a))
+        .bg(color_from_hex(bg_hex))
+        .mt(px(32.0))
+        .px(px(20.0))
+        .py(px(18.0))
+        .rounded(px(16.0))
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(8.0))
+        .child(
+            div()
+                .text_color(color_from_hex(tone_hex))
+                .text_size(px(11.0))
+                .font_weight(FontWeight::BOLD)
+                .child(heading.into()),
+        );
+    if let Some(el) = body_el {
+        card = card.child(el);
+    }
+    card.child(div().text_color(color_from_hex(0x686f76)).text_size(px(13.0)).child(subtitle.into()))
+}
+
+/// Tarjeta de respuesta del cliente (firma dibujada o escrita / motivo de rechazo) para paneles
+/// laterales (ficha del documento y cajón «Compartir»). La firma dibujada va sobre fondo blanco
+/// para que la tinta oscura se lea siempre con nitidez en tema claro y oscuro.
+pub fn doc_response_card(
+    ok: bool,
+    chip_label: impl Into<SharedString>,
+    drawn_img: Option<AnyElement>,
+    typed_name: Option<String>,
+    reason: Option<String>,
+    subtitle: impl Into<SharedString>,
+    p: Palette,
+) -> Div {
+    let (bg, tone, ico) = if ok {
+        (p.success.opacity(0.10), Tone::Success, IconName::CircleCheck)
+    } else {
+        (p.danger.opacity(0.10), Tone::Danger, IconName::Xmark)
+    };
+    let mut card = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_token(Space::S)
+        .rounded_token(Radius::Card)
+        .bg(bg)
+        .p_token(Space::M)
+        .child(div().flex().child(hero_chip_sized(chip_label, tone, ChipVariant::Soft, ChipSize::Sm, Some(ico), false, p)));
+    if let Some(img_el) = drawn_img {
+        card = card.child(
+            div()
+                .w_full()
+                .rounded(px(12.0))
+                .bg(gpui::white())
+                .border_1()
+                .border_color(p.border)
+                .px(px(14.0))
+                .py(px(10.0))
+                .flex()
+                .items_center()
+                .justify_start()
+                .child(img_el),
+        );
+    } else if let Some(name) = typed_name.filter(|n| !n.trim().is_empty()) {
+        card = card.child(div().font_family("Segoe Script").text_size(px(30.0)).line_height(relative(1.1)).text_color(p.fg).child(name));
+    }
+    if let Some(r) = reason.filter(|x| !x.trim().is_empty()) {
+        card = card.child(div().text_sm().text_color(p.fg).child(format!("Motivo: {r}")));
+    }
+    card.child(div().text_xs().text_color(p.muted).child(subtitle.into()))
+}
+
+/// Cuerpo compacto del panel «Cliente» en la ficha de documento (nombre, empresa, contacto y dirección).
+pub fn client_info_body(
+    name: String,
+    company: String,
+    contact_line: String,
+    address: String,
+    link_el: Option<AnyElement>,
+    p: Palette,
+) -> Div {
+    let mut body = div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_token(Space::Xs)
+        .child(div().text_base().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(name));
+    if !company.is_empty() {
+        body = body.child(div().text_sm().text_color(p.fg).child(company));
+    }
+    body = body.child(div().text_sm().text_color(p.muted).child(if contact_line.is_empty() { "Sin datos de contacto".to_string() } else { contact_line }));
+    if !address.is_empty() {
+        body = body.child(div().text_xs().text_color(p.muted).line_height(relative(1.4)).child(address));
+    }
+    if let Some(el) = link_el {
+        body = body.child(div().mt(px(6.0)).flex().child(el));
+    }
+    body
 }
 
 /// Fila de campo extra personalizado (`label` + `value` + quitar) en «De» / «Facturar a».

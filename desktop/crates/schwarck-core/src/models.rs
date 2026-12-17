@@ -4,7 +4,7 @@
 use crate::Result;
 use crate::db::LocalDb;
 use crate::finance::{
-    DocDiscount, DocInput, DocItem, DocPayment, DocShipping, DocTax, DocTotals, DocWithholding,
+    DocDiscount, DocInput, DocItem, DocPayment, DocPub, DocShipping, DocTax, DocTotals, DocWithholding,
     convert, doc_status, doc_totals, round2,
 };
 use chrono::Utc;
@@ -347,6 +347,22 @@ pub fn date_text_es(iso: &str) -> String {
     match parse_iso_day(iso) {
         Some(d) => format!("{} {} {}", d.day(), MONTHS_SHORT_ES[d.month0() as usize], d.year()),
         None => String::new(),
+    }
+}
+
+/// Fecha y hora local en español: «17 de diciembre de 2026, 01:47».
+pub fn stamp_text_es(iso: &str) -> String {
+    use chrono::{Datelike, Timelike};
+    const MONTHS: [&str; 12] = [
+        "enero", "febrero", "marzo", "abril", "mayo", "junio",
+        "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
+    ];
+    match chrono::DateTime::parse_from_rfc3339(iso) {
+        Ok(dt) => {
+            let l = dt.with_timezone(&chrono::Local);
+            format!("{} de {} de {}, {:02}:{:02}", l.day(), MONTHS[l.month0() as usize], l.year(), l.hour(), l.minute())
+        }
+        Err(_) => date_text_es(iso),
     }
 }
 
@@ -986,6 +1002,9 @@ pub struct DocCustomer {
     pub tax_id: String,
     #[serde(default, deserialize_with = "de_str")]
     pub website: String,
+    /// Campos extra personalizados (`extraFields`) y claves futuras de la hoja.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
 }
 
 impl DocCustomer {
@@ -999,6 +1018,7 @@ impl DocCustomer {
             address: c.address.clone(),
             tax_id: c.tax_id.clone(),
             website: c.website.clone(),
+            extra: serde_json::Map::new(),
         }
     }
 }
@@ -1119,7 +1139,27 @@ impl DocRecord {
     }
 
     pub fn computed_status(&self) -> String {
-        doc_status(&self.to_doc_input(), &today_iso(), None)
+        let p = self.doc_pub();
+        doc_status(&self.to_doc_input(), &today_iso(), p.as_ref())
+    }
+
+    /// Resumen público del documento reconstruido desde `crm_doc_events` (vistas, firma o rechazo).
+    pub fn doc_pub(&self) -> Option<DocPub> {
+        self.extra.get("pub").filter(|v| v.is_object()).and_then(|v| serde_json::from_value(v.clone()).ok())
+    }
+
+    /// Token activo del enlace compartido (`shareToken` o `share.token`).
+    pub fn share_token_resolved(&self) -> Option<&str> {
+        self.share_token
+            .as_deref()
+            .filter(|t| !t.is_empty())
+            .or_else(|| self.extra.get("share").and_then(|s| s.get("token")).and_then(Value::as_str).filter(|t| !t.is_empty()))
+    }
+
+    /// URI `storage://negocio/...` de la firma dibujada, si el cliente firmó a mano.
+    pub fn pub_signature_uri(&self) -> Option<String> {
+        let path = self.extra.get("pub")?.get("signaturePath")?.as_str()?;
+        signature_storage_uri(path)
     }
 
     pub fn type_label(&self) -> &'static str {
@@ -1157,6 +1197,114 @@ impl DocRecord {
     pub fn payment_template_id(&self) -> Option<&str> {
         self.extra.get("payment").and_then(|p| p.get("templateId")).and_then(Value::as_str).filter(|x| !x.is_empty())
     }
+}
+
+/// Evento público de un documento (`crm_doc_events`: apertura, firma o rechazo desde `/documento/`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DocEvent {
+    #[serde(default, deserialize_with = "de_str")]
+    pub id: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub doc_id: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub event_type: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub actor_name: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub mode: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub reason: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub signature_path: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub occurred_at: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub created_at: String,
+}
+
+impl DocEvent {
+    pub fn at(&self) -> &str {
+        if self.occurred_at.is_empty() { &self.created_at } else { &self.occurred_at }
+    }
+}
+
+/// Convierte `signature_path` (`signatures/<id>.png`) a URI `storage://negocio/...`.
+pub fn signature_storage_uri(signature_path: &str) -> Option<String> {
+    let clean = signature_path.trim().trim_start_matches("storage://").trim_start_matches('/');
+    if clean.is_empty() {
+        return None;
+    }
+    if clean.starts_with("http://") || clean.starts_with("https://") || clean.starts_with("data:") {
+        return Some(clean.to_string());
+    }
+    if clean.starts_with("negocio/") {
+        Some(format!("storage://{clean}"))
+    } else {
+        Some(format!("storage://negocio/{clean}"))
+    }
+}
+
+/// Resume una lista de eventos públicos en el mismo objeto `pub` que usan web, móvil y `doc_sheet`.
+pub fn summarize_doc_events(events: &[DocEvent]) -> Value {
+    let mut ordered: Vec<&DocEvent> = events.iter().collect();
+    ordered.sort_by(|a, b| a.at().cmp(b.at()).then_with(|| a.id.cmp(&b.id)));
+    let mut views: u64 = 0;
+    let mut viewed_at = String::new();
+    let mut last_view_at = String::new();
+    let mut accepted_at = String::new();
+    let mut declined_at = String::new();
+    let mut name = String::new();
+    let mut mode = String::new();
+    let mut reason = String::new();
+    let mut signature_path = String::new();
+    for ev in ordered {
+        let at = ev.at();
+        match ev.event_type.as_str() {
+            "viewed" => {
+                views += 1;
+                if viewed_at.is_empty() || (!at.is_empty() && at < viewed_at.as_str()) {
+                    viewed_at = at.to_string();
+                }
+                if !at.is_empty() && (last_view_at.is_empty() || at > last_view_at.as_str()) {
+                    last_view_at = at.to_string();
+                }
+            }
+            "accepted" => {
+                accepted_at = at.to_string();
+                name = ev.actor_name.clone();
+                mode = if ev.mode.is_empty() { "typed".into() } else { ev.mode.clone() };
+                signature_path = ev.signature_path.clone();
+            }
+            "declined" => {
+                declined_at = at.to_string();
+                reason = ev.reason.clone();
+            }
+            _ => {}
+        }
+    }
+    let mut map = serde_json::Map::new();
+    map.insert("views".into(), json!(views));
+    if !viewed_at.is_empty() {
+        map.insert("viewedAt".into(), json!(viewed_at));
+    }
+    if !last_view_at.is_empty() {
+        map.insert("lastViewAt".into(), json!(last_view_at));
+    }
+    if !accepted_at.is_empty() {
+        map.insert("acceptedAt".into(), json!(accepted_at));
+        map.insert("name".into(), json!(name));
+        map.insert("mode".into(), json!(mode));
+        if !signature_path.is_empty() {
+            map.insert("signaturePath".into(), json!(signature_path));
+        }
+    }
+    if !declined_at.is_empty() {
+        map.insert("declinedAt".into(), json!(declined_at));
+        if !reason.is_empty() {
+            map.insert("reason".into(), json!(reason));
+        }
+    }
+    Value::Object(map)
 }
 
 /// `DOC_PREFIX` del servidor (`worker/index.js:460`): la serie de cada tipo.
@@ -2584,11 +2732,70 @@ impl LocalDb {
         Ok(crate::dinero::DEFAULT_CATEGORIES.len())
     }
 
+    pub fn list_doc_events(&self) -> Result<Vec<DocEvent>> {
+        let mut out: Vec<DocEvent> = parse_rows(self.list_crm_rows("crm_doc_events")?)?;
+        out.sort_by(|a, b| a.at().cmp(b.at()).then_with(|| a.id.cmp(&b.id)));
+        Ok(out)
+    }
+
+    pub fn doc_events_for(&self, doc_id: &str) -> Result<Vec<DocEvent>> {
+        if doc_id.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(self.list_doc_events()?.into_iter().filter(|e| e.doc_id == doc_id).collect())
+    }
+
     pub fn list_docs(&self) -> Result<Vec<DocRecord>> {
-        parse_rows(self.list_crm_rows("crm_docs")?)
+        let mut docs: Vec<DocRecord> = parse_rows(self.list_crm_rows("crm_docs")?)?;
+        if let Ok(events) = self.list_doc_events()
+            && !events.is_empty()
+        {
+            let mut by_doc: std::collections::HashMap<String, Vec<DocEvent>> = std::collections::HashMap::new();
+            for ev in events {
+                if !ev.doc_id.is_empty() {
+                    by_doc.entry(ev.doc_id.clone()).or_default().push(ev);
+                }
+            }
+            for d in &mut docs {
+                if let Some(evs) = by_doc.get(&d.id) {
+                    d.extra.insert("pub".into(), summarize_doc_events(evs));
+                }
+            }
+        }
+        if docs.iter().any(|d| !d.has_share())
+            && let Ok(shares) = self.list_crm_rows("crm_doc_shares")
+        {
+            let mut by_doc: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
+            for s in shares {
+                let revoked = s.get("revoked_at").is_some_and(|v| !v.is_null() && v.as_str() != Some(""));
+                if revoked {
+                    continue;
+                }
+                let doc_id = s.get("doc_id").and_then(Value::as_str).unwrap_or_default();
+                let token = s.get("id").and_then(Value::as_str).unwrap_or_default();
+                if doc_id.is_empty() || token.is_empty() {
+                    continue;
+                }
+                let has_pw = s.get("password_hash").and_then(Value::as_str).is_some_and(|x| !x.is_empty());
+                let expires = s.get("expires_at").cloned().unwrap_or(Value::Null);
+                by_doc.entry(doc_id.to_string()).or_insert_with(|| {
+                    json!({ "token": token, "hasPassword": has_pw, "expiresAt": expires })
+                });
+            }
+            for d in &mut docs {
+                if !d.has_share()
+                    && let Some(share) = by_doc.get(&d.id)
+                {
+                    d.extra.insert("share".into(), share.clone());
+                }
+            }
+        }
+        Ok(docs)
     }
 
     pub fn save_doc(&self, mut d: DocRecord) -> Result<DocRecord> {
+        // `pub` se hidrata al leer desde `crm_doc_events`; nunca se serializa dentro de `crm_docs.data`.
+        let hydrated_pub = d.extra.remove("pub");
         // Lo nuevo nace en el espacio que se está viendo (si no trae uno).
         if self.is_new_row("crm_docs", &d.id) {
             self.stamp_new_space(&mut d);
@@ -2612,6 +2819,7 @@ impl LocalDb {
         }
         let list = self.list_docs()?;
         let before = list.iter().find(|x| x.id == d.id);
+        let pub_after = hydrated_pub.or_else(|| before.and_then(|b| b.extra.get("pub").cloned()));
         self.number_doc(&mut d, &list, before)?;
         let now = now_iso();
         if let Some(b) = before.filter(|b| !b.created_at.is_empty()) {
@@ -2621,6 +2829,9 @@ impl LocalDb {
         }
         d.updated_at = now;
         self.upsert_crm_local("crm_docs", &d.id, &serde_json::to_value(&d)?)?;
+        if let Some(p) = pub_after {
+            d.extra.insert("pub".into(), p);
+        }
         Ok(d)
     }
 
@@ -3997,5 +4208,55 @@ mod tests {
         // Al migrar ya quedó escrito en `settings.boards.marketing` para sincronizar.
         let stored_mk = db.stored_settings().unwrap()["boards"]["marketing"].clone();
         assert_eq!(stored_mk, serde_json::json!([{ "id": "month", "size": "xs" }, { "id": "feed", "size": "l" }]));
+    }
+
+    #[test]
+    fn doc_events_hydrate_pub_and_save_strips_transient_pub() {
+        let db = LocalDb::open_in_memory().unwrap();
+        let saved = db
+            .save_doc(DocRecord {
+                id: "m_doc_ev".into(),
+                doc_type: "proposal".into(),
+                status: "sent".into(),
+                number: "PRO-2026-0099".into(),
+                currency: "EUR".into(),
+                issue_date: "2026-12-17".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        db.apply_remote_crm_row(
+            "crm_doc_events",
+            "ev_1",
+            &json!({ "id": "ev_1", "doc_id": saved.id, "event_type": "viewed", "occurred_at": "2026-12-17T08:00:00Z" }),
+            "2026-12-17T08:00:00Z",
+            None,
+        )
+        .unwrap();
+        db.apply_remote_crm_row(
+            "crm_doc_events",
+            "ev_2",
+            &json!({
+                "id": "ev_2",
+                "doc_id": saved.id,
+                "event_type": "accepted",
+                "actor_name": "Lucía Navarro",
+                "mode": "drawn",
+                "signature_path": "signatures/m_doc_ev.png",
+                "occurred_at": "2026-12-17T08:05:00Z"
+            }),
+            "2026-12-17T08:05:00Z",
+            None,
+        )
+        .unwrap();
+        let loaded = db.list_docs().unwrap().into_iter().find(|d| d.id == saved.id).unwrap();
+        assert_eq!(loaded.computed_status(), "accepted");
+        assert_eq!(loaded.pub_signature_uri().as_deref(), Some("storage://negocio/signatures/m_doc_ev.png"));
+        assert_eq!(loaded.doc_pub().unwrap().views, 1);
+
+        // Volver a guardar el documento conserva `pub` en memoria pero no lo duplica en `crm_docs`.
+        let resaved = db.save_doc(loaded).unwrap();
+        assert_eq!(resaved.computed_status(), "accepted");
+        let raw = db.list_crm_rows("crm_docs").unwrap().into_iter().find(|r| r["id"] == "m_doc_ev").unwrap();
+        assert!(raw.get("pub").is_none());
     }
 }

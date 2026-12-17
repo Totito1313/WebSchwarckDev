@@ -2,7 +2,8 @@
    Los usan el panel y la página pública del enlace. La hoja es siempre papel claro. */
 
 /* Título de la propuesta: grande, pero sin mayúsculas */
-.sh-title.is-proposal { margin: 22px 0 30px; font-size: clamp(34px, 6vw, 56px); line-height: 1.04; letter-spacing: -0.035em; text-transform: none; }
+.sh-title.is-proposal { margin: 22px 0 30px; font-size: clamp(34px, 6vw, 56px); line-height: 1.04; letter-spacing: -0.035em; text-transform: none; overflow-wrap: break-word; }
+.sh-title.sh-title-clean.is-proposal { margin: 0; font-size: clamp(22px, 3.2vw, 32px); line-height: 1.15; letter-spacing: -0.025em; }
 .ng-sheet[data-layout='classic'] .sh-title.is-proposal { font-size: 30px; letter-spacing: -0.02em; }
 .sh-in.sh-proposal-title { margin-top: 22px; margin-bottom: 30px; color: var(--accent); font-size: clamp(34px, 6vw, 56px); font-weight: 800; line-height: 1.08; letter-spacing: -0.035em; }
 .ng-sheet[data-font='mono'] .sh-in.sh-proposal-title { font-weight: 700; letter-spacing: -0.03em; }
@@ -73,9 +74,10 @@
 .sh-in.pb-caption { text-align: center; }
 
 /* Hoja de solo lectura */
-.sh-line { display: block; padding: 3px 0; overflow-wrap: anywhere; }
+.sh-line { display: block; padding: 2.5px 0; overflow-wrap: break-word; }
 .sh-line.is-strong { font-weight: 600; }
 .sh-line.is-soft { color: var(--sh-soft); font-size: 0.93em; }
+.ng-sheet.is-static .sh-items-head, .ng-sheet.is-static .sh-item { grid-template-columns: minmax(0, 1fr) 76px 120px 132px; }
 .ng-sheet.is-static .sh-item .sh-num { padding: 3px 0; font-variant-numeric: tabular-nums; text-align: right; }
 .ng-sheet.is-static .sh-dates .sh-line { text-align: right; }
 .sh-kv.is-static > div { display: grid; grid-template-columns: minmax(80px, 130px) minmax(0, 1fr); gap: 8px; padding: 3px 0; }
@@ -89,15 +91,22 @@
 .sh-accept.is-ok { border-color: color-mix(in srgb, #1f9d46 40%, transparent); background: color-mix(in srgb, #1f9d46 5%, #fff); }
 .sh-accept.is-no { border-color: color-mix(in srgb, #e0352b 35%, transparent); background: color-mix(in srgb, #e0352b 5%, #fff); }
 .sh-accept small { color: var(--sh-soft); font-size: 13px; }
+.sh-accept-reason { margin: 2px 0 0; color: var(--sh-ink); font-size: 14px; line-height: 1.45; white-space: pre-wrap; }
 .sh-accept-typed { font-family: 'Allura', cursive; font-size: 46px; line-height: 1.05; }
 .sh-accept-drawn { width: auto; max-width: 280px; height: 96px; object-fit: contain; }
 
 @media (max-width: 760px) {
-  .pb-grid, .pb-quotes, .pb-work { grid-template-columns: minmax(0, 1fr); }
+  .pb-grid, .pb-numbers, .pb-gallery, .pb-quotes, .pb-work { grid-template-columns: minmax(0, 1fr); }
   .ng-sheet.is-static .sh-dates .sh-line { text-align: left; }
+  .ng-sheet.is-static .sh-item { grid-template-columns: 1fr auto; gap: 4px 12px; }
+  .ng-sheet.is-static .sh-item .sh-num { text-align: left; color: var(--sh-soft); font-size: 13px; }
+  .ng-sheet.is-static .sh-item .sh-num:empty { display: none; }
+  .ng-sheet.is-static .sh-amount { grid-column: 1 / -1; text-align: right; }
 }
 @media print {
   .pb-tools, .pb-addblock, .pb-add { display: none !important; }
-  .pb { break-inside: avoid; }
-  .pb-cell, .pb-quote, .pb-num, .pb-avatar, .pb-timeline li::before, .sh-accept { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .pb { break-inside: auto; margin-top: 24px; }
+  .pb-head { break-after: avoid; }
+  .pb-cell, .pb-metric, .pb-goals li, .pb-timeline li, .pb-person, .pb-quote, .pb-shot, .pb-figure { break-inside: avoid; }
+  .pb-cell, .pb-metric, .pb-quote, .pb-num, .pb-avatar, .pb-timeline li::before, .sh-accept, .sh-logo-monogram { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

@@ -17,9 +17,9 @@ const QUIET: i64 = 4_000;
 /// Escribiendo sin parar, como mucho esto.
 const MAX_WAIT: i64 = 30_000;
 /// Cada cuánto se mira si hay algo nuevo en el servidor.
-const EVERY: i64 = 3 * 60_000;
+const EVERY: i64 = 45_000;
 /// Al volver a la ventana se mira si pasó al menos esto.
-const ON_FOCUS: i64 = 30_000;
+const ON_FOCUS: i64 = 10_000;
 /// Lo que se espera tras un fallo, cada vez más.
 const RETRY: [i64; 4] = [15_000, 60_000, 5 * 60_000, 15 * 60_000];
 
@@ -66,6 +66,11 @@ impl AutoSync {
 
     /// Si toca sincronizar ahora.
     pub fn due(&mut self, now: i64, mark: Mark) -> bool {
+        self.due_with_interval(now, mark, None)
+    }
+
+    /// Como `due`, pero permite un intervalo más corto cuando se está viendo un documento compartido.
+    pub fn due_with_interval(&mut self, now: i64, mark: Mark, fast_ms: Option<i64>) -> bool {
         if mark != self.mark {
             if self.mark.0 == 0 || self.stuck.as_ref() == Some(&self.mark) {
                 self.first = now;
@@ -87,7 +92,8 @@ impl AutoSync {
         if std::mem::take(&mut self.focus) && now - last >= ON_FOCUS {
             return true;
         }
-        now - last >= EVERY
+        let interval = fast_ms.map(|v| v.min(EVERY)).unwrap_or(EVERY);
+        now - last >= interval
     }
 
     /// Empieza un intento (también uno a mano).
@@ -167,7 +173,8 @@ mod tests {
         assert!(a.due(16 * S, mark(1, "b")), "cuatro segundos en calma");
         a.finished(17 * S, &ok(), &mark(1, "b"), &mark(0, ""));
         assert!(!a.due(30 * S, mark(0, "")));
-        // Escribiendo sin parar también sube, cada medio minuto.
+        // Escribiendo sin parar también sube, cada medio minuto (`MAX_WAIT = 30 s`).
+        a.finished(39 * S, &ok(), &mark(0, ""), &mark(0, ""));
         let first = (40..100).find(|t| a.due(t * S, mark(1, &format!("t{t:03}"))));
         assert_eq!(first, Some(70));
     }
@@ -175,14 +182,18 @@ mod tests {
     #[test]
     fn it_looks_for_news_every_few_minutes_and_on_focus() {
         let mut a = opened();
-        assert!(!a.due(179 * S, mark(0, "")));
-        assert!(a.due(180 * S, mark(0, "")));
-        a.finished(180 * S, &ok(), &mark(0, ""), &mark(0, ""));
+        assert!(!a.due(44 * S, mark(0, "")));
+        assert!(a.due(45 * S, mark(0, "")));
+        a.finished(45 * S, &ok(), &mark(0, ""), &mark(0, ""));
         a.focused();
-        assert!(!a.due(190 * S, mark(0, "")), "acaba de mirar");
-        assert!(!a.due(220 * S, mark(0, "")), "ese aviso ya pasó");
+        assert!(!a.due(50 * S, mark(0, "")), "acaba de mirar");
+        assert!(!a.due(60 * S, mark(0, "")), "ese aviso ya pasó");
         a.focused();
-        assert!(a.due(221 * S, mark(0, "")));
+        assert!(a.due(61 * S, mark(0, "")));
+        // Con documento compartido abierto se comprueba cada 15 s.
+        a.finished(100 * S, &ok(), &mark(0, ""), &mark(0, ""));
+        assert!(!a.due_with_interval(114 * S, mark(0, ""), Some(15 * S)));
+        assert!(a.due_with_interval(115 * S, mark(0, ""), Some(15 * S)));
     }
 
     #[test]
@@ -210,9 +221,9 @@ mod tests {
         a.due(10 * S, m.clone());
         assert!(a.due(14 * S, m.clone()));
         a.finished(15 * S, &ok(), &m, &m);
-        assert!(!a.due(60 * S, m.clone()), "salió bien y sigue ahí: no se insiste");
-        assert!(!a.due(61 * S, mark(3, "b")));
-        assert!(a.due(65 * S, mark(3, "b")), "un cambio nuevo sí");
+        assert!(!a.due(35 * S, m.clone()), "salió bien y sigue ahí: no se insiste");
+        assert!(!a.due(36 * S, mark(3, "b")));
+        assert!(a.due(40 * S, mark(3, "b")), "un cambio nuevo sí");
         let db = LocalDb::open_in_memory().unwrap();
         assert!(db.auto_sync_on() && !db.auto_sync_ready());
         db.set_auto_sync(false).unwrap();

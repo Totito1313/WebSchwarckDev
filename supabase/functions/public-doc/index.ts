@@ -110,8 +110,9 @@ async function rest<T = unknown>(path: string, init: RequestInit = {}): Promise<
     const txt = await res.text().catch(() => '');
     throw new Fail(500, `Error de base de datos (${res.status}): ${txt.slice(0, 140)}`);
   }
-  if (res.status === 204) return undefined as T;
-  return (await res.json()) as T;
+  if (res.status === 204 || res.status === 205) return undefined as T;
+  const txt = await res.text();
+  return (txt.trim() ? JSON.parse(txt) : undefined) as T;
 }
 
 async function signNegocioPath(storagePath: string): Promise<string | null> {
@@ -134,10 +135,10 @@ async function signNegocioPath(storagePath: string): Promise<string | null> {
 }
 
 async function uploadSignaturePng(docId: string, dataUri: string): Promise<string> {
-  const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(dataUri);
+  const m = /^data:image\/png;base64,([A-Za-z0-9+/=\s]+)$/.exec(dataUri.trim());
   if (!m) throw new Fail(400, 'La firma no es una imagen PNG válida.');
-  const raw = atob(m[1]);
-  if (raw.length > 160_000) throw new Fail(413, 'La firma pesa demasiado.');
+  const raw = atob(m[1].replace(/\s+/g, ''));
+  if (raw.length > 240_000) throw new Fail(413, 'La firma pesa demasiado.');
   const bytes = new Uint8Array(raw.length);
   for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
   const path = `signatures/${docId}.png`;
@@ -155,7 +156,11 @@ async function uploadSignaturePng(docId: string, dataUri: string): Promise<strin
   return path;
 }
 
-function buildPublicDoc(docRow: Record<string, unknown>, payments: Record<string, unknown>[]): Record<string, unknown> {
+function buildPublicDoc(
+  docRow: Record<string, unknown>,
+  payments: Record<string, unknown>[],
+  summary?: { acceptedAt: string; declinedAt: string },
+): Record<string, unknown> {
   const src = (docRow.data && typeof docRow.data === 'object' ? docRow.data : {}) as Record<string, unknown>;
   const out: Record<string, unknown> = {};
   for (const key of PUBLIC_FIELDS) {
@@ -163,7 +168,13 @@ function buildPublicDoc(docRow: Record<string, unknown>, payments: Record<string
   }
   out.type = docRow.type || src.type;
   out.number = docRow.number || src.number || '';
-  out.status = docRow.status || src.status || 'sent';
+  const baseStatus = String(docRow.status || src.status || 'sent');
+  out.status = summary?.acceptedAt
+    ? 'accepted'
+    : summary?.declinedAt
+      ? 'declined'
+      : baseStatus;
+  out.updatedAt = String(docRow.server_updated_at || src.updatedAt || '');
   const payList = payments.length
     ? payments.map((p) => ({ amount: Number(p.amount) || 0, date: String(p.date || '') }))
     : Array.isArray(src.payments)
@@ -173,20 +184,59 @@ function buildPublicDoc(docRow: Record<string, unknown>, payments: Record<string
   return out;
 }
 
-/** Las rutas de Storage de la hoja (`negocio/…`, también con `storage://` delante), que la página
- *  pública no puede abrir: cada una pasa a su enlace firmado de una hora, de una sola pasada (así un
- *  enlace ya puesto no se vuelve a tocar y no queda `storage://` delante). */
-const STORAGE_REF = /(?:storage:\/\/)?negocio\/[A-Za-z0-9._/-]{3,200}/g;
+/** Las rutas de Storage de la hoja (`negocio/…` o `storage://negocio/…`), que la página pública no
+ *  puede abrir: recorre el árbol JSON y solo firma cadenas que sean exactamente una ruta de Storage
+ *  (nunca URLs `https://` ya firmadas ni `data:`), en paralelo. */
+const STORAGE_REF = /^(?:storage:\/\/)?negocio\/[A-Za-z0-9._/-]{3,200}$/;
 
-async function exposeStorageRefs(payload: unknown): Promise<unknown> {
-  const text = JSON.stringify(payload);
-  const signed = new Map<string, string>();
-  for (const m of text.matchAll(STORAGE_REF)) {
-    if (signed.has(m[0])) continue;
-    const url = await signNegocioPath(m[0]);
-    if (url) signed.set(m[0], url);
+function collectStorageRefs(node: unknown, refs: Set<string>): void {
+  if (typeof node === 'string') {
+    const trimmed = node.trim();
+    if (STORAGE_REF.test(trimmed)) refs.add(trimmed);
+    return;
   }
-  return JSON.parse(text.replace(STORAGE_REF, (ref) => signed.get(ref) ?? ref));
+  if (Array.isArray(node)) {
+    for (const item of node) collectStorageRefs(item, refs);
+    return;
+  }
+  if (node && typeof node === 'object') {
+    for (const val of Object.values(node as Record<string, unknown>)) {
+      collectStorageRefs(val, refs);
+    }
+  }
+}
+
+function replaceStorageRefs(node: unknown, signed: Map<string, string>): unknown {
+  if (typeof node === 'string') {
+    const trimmed = node.trim();
+    return signed.get(trimmed) ?? node;
+  }
+  if (Array.isArray(node)) {
+    return node.map((item) => replaceStorageRefs(item, signed));
+  }
+  if (node && typeof node === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+      out[k] = replaceStorageRefs(v, signed);
+    }
+    return out;
+  }
+  return node;
+}
+
+async function exposeStorageRefs<T>(payload: T): Promise<T> {
+  const refs = new Set<string>();
+  collectStorageRefs(payload, refs);
+  if (refs.size === 0) return payload;
+  const signed = new Map<string, string>();
+  await Promise.all(
+    [...refs].map(async (ref) => {
+      const url = await signNegocioPath(ref);
+      if (url) signed.set(ref, url);
+    }),
+  );
+  if (signed.size === 0) return payload;
+  return replaceStorageRefs(payload, signed) as T;
 }
 
 function summarizeEvents(events: Record<string, unknown>[]) {
@@ -228,7 +278,7 @@ function summarizeEvents(events: Record<string, unknown>[]) {
     signaturePath,
     declinedAt,
     reason,
-    publicResponse: { acceptedAt, name, mode, declinedAt },
+    publicResponse: { acceptedAt, name, mode, declinedAt, reason },
   };
 }
 
@@ -287,29 +337,31 @@ Deno.serve(async (req) => {
 
     if (!action) {
       const now = Date.now();
-      if (body.own !== true && (!summary.lastViewAt || now - summary.lastViewAt > VIEW_GAP_MS)) {
-        await rest('crm_doc_events', {
-          method: 'POST',
-          body: JSON.stringify({
-            id: newEventId(),
-            doc_id: docId,
-            event_type: 'viewed',
-            occurred_at: new Date(now).toISOString(),
-          }),
-        }).catch(() => {});
-      }
+      const shouldLogView = body.own !== true && (!summary.lastViewAt || now - summary.lastViewAt > VIEW_GAP_MS);
+      const viewTask = shouldLogView
+        ? rest('crm_doc_events', {
+            method: 'POST',
+            headers: { Prefer: 'return=minimal' },
+            body: JSON.stringify({
+              id: newEventId(),
+              doc_id: docId,
+              event_type: 'viewed',
+              occurred_at: new Date(now).toISOString(),
+            }),
+          }).catch(() => {})
+        : Promise.resolve();
       const settingsData = (settingsRows[0]?.data || {}) as Record<string, unknown>;
-      const drawn =
+      const drawnTask =
         summary.acceptedAt && summary.mode === 'drawn' && summary.signaturePath
-          ? await signNegocioPath(summary.signaturePath)
-          : null;
-      const payload = {
-        doc: buildPublicDoc(doc, payments),
+          ? signNegocioPath(summary.signaturePath)
+          : Promise.resolve(null);
+      const rawPayload = {
+        doc: buildPublicDoc(doc, payments, summary),
         business: { name: String(settingsData.name || ''), logo: String(settingsData.logo || '') },
         response: summary.publicResponse,
-        drawn,
       };
-      return jsonRes(req, await exposeStorageRefs(payload));
+      const [exposed, drawn] = await Promise.all([exposeStorageRefs(rawPayload), drawnTask, viewTask]);
+      return jsonRes(req, { ...exposed, drawn });
     }
 
     if (!SIGNABLE.has(docType)) throw new Fail(400, 'Este documento no se firma.');
@@ -317,6 +369,7 @@ Deno.serve(async (req) => {
     if (summary.acceptedAt || summary.declinedAt) throw new Fail(409, 'Este documento ya fue respondido.');
 
     const nowIso = new Date().toISOString();
+    const srcData = (doc.data && typeof doc.data === 'object' ? doc.data : {}) as Record<string, unknown>;
 
     if (action === 'accept') {
       const signerName = String(body.name || '').trim().slice(0, 80);
@@ -329,6 +382,7 @@ Deno.serve(async (req) => {
       }
       await rest('crm_doc_events', {
         method: 'POST',
+        headers: { Prefer: 'return=minimal' },
         body: JSON.stringify({
           id: newEventId(),
           doc_id: docId,
@@ -339,14 +393,22 @@ Deno.serve(async (req) => {
           occurred_at: nowIso,
         }),
       });
-      await rest(`crm_docs?id=eq.${encodeURIComponent(docId)}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status: 'accepted' }),
-      });
-      const drawnUrl = signaturePath ? await signNegocioPath(signaturePath) : null;
+      const [drawnUrl] = await Promise.all([
+        signaturePath ? signNegocioPath(signaturePath) : Promise.resolve(null),
+        rest(`crm_docs?id=eq.${encodeURIComponent(docId)}`, {
+          method: 'PATCH',
+          headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify({
+            status: 'accepted',
+            data: { ...srcData, status: 'accepted', updatedAt: nowIso },
+          }),
+        }),
+      ]);
       return jsonRes(req, {
         ok: true,
-        response: { acceptedAt: nowIso, name: signerName, mode, declinedAt: '' },
+        status: 'accepted',
+        updatedAt: nowIso,
+        response: { acceptedAt: nowIso, name: signerName, mode, declinedAt: '', reason: '' },
         drawn: drawnUrl,
       });
     }
@@ -355,6 +417,7 @@ Deno.serve(async (req) => {
     const reason = String(body.reason || '').trim().slice(0, 500);
     await rest('crm_doc_events', {
       method: 'POST',
+      headers: { Prefer: 'return=minimal' },
       body: JSON.stringify({
         id: newEventId(),
         doc_id: docId,
@@ -365,11 +428,17 @@ Deno.serve(async (req) => {
     });
     await rest(`crm_docs?id=eq.${encodeURIComponent(docId)}`, {
       method: 'PATCH',
-      body: JSON.stringify({ status: 'declined' }),
+      headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({
+        status: 'declined',
+        data: { ...srcData, status: 'declined', updatedAt: nowIso },
+      }),
     });
     return jsonRes(req, {
       ok: true,
-      response: { acceptedAt: '', name: '', mode: '', declinedAt: nowIso },
+      status: 'declined',
+      updatedAt: nowIso,
+      response: { acceptedAt: '', name: '', mode: '', declinedAt: nowIso, reason },
     });
   } catch (err) {
     if (err instanceof Fail) {

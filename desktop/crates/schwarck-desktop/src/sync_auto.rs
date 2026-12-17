@@ -76,12 +76,21 @@ impl SchwarckApp {
         .detach();
     }
 
+    /// ¿Está abierta la ficha o el editor de un documento compartido que puede recibir respuestas?
+    fn viewing_live_doc(&self) -> bool {
+        let Some(id) = self.editing_doc_id.as_deref().or(self.doc_page.as_deref()) else { return false };
+        self.snapshot.docs.iter().find(|d| d.id == id).is_some_and(|d| {
+            d.has_share() && !matches!(d.status.as_str(), "draft" | "void")
+        })
+    }
+
     fn auto_tick(&mut self, cx: &mut Context<Self>) {
         if self.syncing || self.files_flushing || self.session_email.is_none() || !self.db.auto_sync_on() || !self.db.auto_sync_ready() {
             return;
         }
         let mark = self.db.fresh_outbox().unwrap_or_default();
-        if self.auto.due(now_ms(), mark) {
+        let fast = self.viewing_live_doc().then_some(15_000);
+        if self.auto.due_with_interval(now_ms(), mark, fast) {
             self.run_sync(false, cx);
         }
     }
@@ -94,6 +103,17 @@ impl SchwarckApp {
     /// Sincronización silenciosa en segundo plano (p. ej. tras editar el calendario unificado en Portal).
     pub fn sync_quiet(&mut self, cx: &mut Context<Self>) {
         if self.session_email.is_some() {
+            self.run_sync(false, cx);
+        }
+    }
+
+    /// Sincroniza en silencio solo si pasó al menos `min_age_ms` desde el último sync correcto.
+    pub fn sync_quiet_if_stale(&mut self, min_age_ms: i64, cx: &mut Context<Self>) {
+        if self.syncing || self.session_email.is_none() || !self.db.auto_sync_ready() {
+            return;
+        }
+        let stale = self.auto.last_ok.is_none_or(|t| now_ms() - t >= min_age_ms);
+        if stale {
             self.run_sync(false, cx);
         }
     }
@@ -146,6 +166,9 @@ impl SchwarckApp {
                 self.refresh_data();
                 if matches!(self.active_section, crate::Section::Marketing | crate::Section::Portal) {
                     self.mk_fetch_media(cx);
+                }
+                if let Some(id) = self.doc_page.clone().or_else(|| self.editing_doc_id.clone()) {
+                    self.fetch_line_photos(&id, cx);
                 }
             } else {
                 self.stats = self.db.stats().unwrap_or_default();

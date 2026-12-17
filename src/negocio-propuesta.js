@@ -104,9 +104,10 @@ export function applyTemplate(doc, kind) {
 // ── Dibujo ──
 
 /** Campos de solo lectura: lo vacío no se pinta. */
+const hasText = (v) => v != null && String(v).trim().length > 0;
 export const VIEW = {
-  text: (value, _set, { cls = '' } = {}) => (value ? el('span', { class: `pb-t ${cls}`.trim(), text: value }) : null),
-  area: (value, _set, { cls = '' } = {}) => (value ? el('p', { class: `pb-p ${cls}`.trim(), text: value }) : null),
+  text: (value, _set, { cls = '' } = {}) => (hasText(value) ? el('span', { class: `pb-t ${cls}`.trim(), text: String(value) }) : null),
+  area: (value, _set, { cls = '' } = {}) => (hasText(value) ? el('p', { class: `pb-p ${cls}`.trim(), text: String(value) }) : null),
 };
 
 const initials = (name) => (name || '?').split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
@@ -116,12 +117,14 @@ const initials = (name) => (name || '?').split(/\s+/).filter(Boolean).map((w) =>
  * edit: true para el panel; F: los campos; pricing(): lo que va en el bloque de precio;
  * redraw(): repinta tras un cambio de estructura; pickImage(item, done): elige imagen de un trabajo.
  */
-export function renderBlocks(doc, { edit = false, F = VIEW, pricing, redraw, touch, pickImage, saveBlock, library } = {}) {
+export function renderBlocks(doc, { edit = false, firstName = '', F = VIEW, pricing, redraw, touch, pickImage, saveBlock, library } = {}) {
   const blocks = doc.blocks || [];
   const changed = () => {
     touch?.();
     redraw?.();
   };
+  const visible = (arr, keys) => (edit ? arr : arr.filter((it) => it && keys.some((k) => hasText(it[k]))));
+  const fillName = (v) => (!edit && firstName && typeof v === 'string' ? v.replace(/\[nombre\]/gi, firstName) : v);
 
   const itemTools = (b, it) => edit && iconButton('x', 'Quitar', () => { b.items = b.items.filter((x) => x !== it); changed(); }, 'sh-del no-print pb-item-del');
   const addItem = (b) => edit && el('button', {
@@ -141,68 +144,92 @@ export function renderBlocks(doc, { edit = false, F = VIEW, pricing, redraw, tou
     const set = (obj, key) => (v) => { obj[key] = v; };
     const items = b.items || [];
     switch (b.kind) {
-      case 'numbers':
-        return [el('div', { class: 'pb-numbers' }, items.map((it) => el('div', { class: 'pb-metric' },
+      case 'numbers': {
+        const list = visible(items, ['value', 'label', 'note']);
+        if (!edit && !list.length) return null;
+        return [el('div', { class: 'pb-numbers' }, list.map((it) => el('div', { class: 'pb-metric' },
           F.text(it.value, set(it, 'value'), { cls: 'pb-metric-val', placeholder: '99 %', 'aria-label': 'Cifra' }),
           F.text(it.label, set(it, 'label'), { cls: 'pb-strong', placeholder: 'Indicador', 'aria-label': 'Indicador' }),
           F.text(it.note, set(it, 'note'), { cls: 'is-soft', placeholder: 'Detalle opcional', 'aria-label': 'Detalle' }),
           itemTools(b, it),
         ))), addItem(b)];
-      case 'gallery':
-        return [el('div', { class: 'pb-gallery' }, items.map((it) => el('figure', { class: 'pb-shot' },
-          it.image ? el('img', { src: it.image, alt: it.caption || '' }) : edit && el('span', { class: 'pb-shot-empty no-print' }, icon('image')),
+      }
+      case 'gallery': {
+        const list = visible(items, ['image', 'caption']);
+        if (!edit && !list.length) return null;
+        return [el('div', { class: 'pb-gallery' }, list.map((it) => el('figure', { class: 'pb-shot' },
+          it.image ? el('img', { src: it.image, alt: it.caption || '', loading: 'lazy', decoding: 'async' }) : edit && el('span', { class: 'pb-shot-empty no-print' }, icon('image')),
           edit && el('button', { type: 'button', class: 'sh-chip no-print pb-shot-pick', onclick: () => pickImage?.(it, changed) }, icon('upload'), it.image ? 'Cambiar' : 'Subir'),
           F.text(it.caption, set(it, 'caption'), { cls: 'is-soft', placeholder: 'Pie de foto', 'aria-label': 'Pie de foto' }),
           itemTools(b, it),
         ))), addItem(b)];
+      }
       case 'intro':
       case 'text':
-        return F.area(b.body, set(b, 'body'), { cls: 'pb-body', placeholder: 'Cuenta en dos o tres frases qué vas a hacer y por qué.', 'aria-label': b.title || 'Texto' });
-      case 'goals':
-        return [el('ol', { class: 'pb-goals' }, items.map((it, i) => el('li', {},
+        return F.area(fillName(b.body), set(b, 'body'), { cls: 'pb-body', placeholder: 'Cuenta en dos o tres frases qué vas a hacer y por qué.', 'aria-label': b.title || 'Texto' });
+      case 'goals': {
+        const list = visible(items, ['title', 'text']);
+        if (!edit && !list.length) return null;
+        return [el('ol', { class: 'pb-goals' }, list.map((it, i) => el('li', {},
           el('span', { class: 'pb-num', text: String(i + 1) }),
           el('div', {}, F.text(it.title, set(it, 'title'), { cls: 'pb-strong', placeholder: 'Objetivo', 'aria-label': 'Objetivo' }), F.area(it.text, set(it, 'text'), { cls: 'is-soft', placeholder: 'Cómo se nota que se cumplió', 'aria-label': 'Detalle del objetivo' })),
           itemTools(b, it),
         ))), addItem(b)];
-      case 'scope':
-        return [el('div', { class: 'pb-grid' }, items.map((it) => el('div', { class: 'pb-cell' },
+      }
+      case 'scope': {
+        const list = visible(items, ['title', 'text']);
+        if (!edit && !list.length) return null;
+        return [el('div', { class: 'pb-grid' }, list.map((it) => el('div', { class: 'pb-cell' },
           F.text(it.title, set(it, 'title'), { cls: 'pb-strong', placeholder: 'Qué', 'aria-label': 'Parte del alcance' }),
           F.area(it.text, set(it, 'text'), { cls: 'is-soft', placeholder: 'En qué consiste', 'aria-label': 'Detalle' }),
           itemTools(b, it),
         ))), addItem(b)];
-      case 'timeline':
-        return [el('ol', { class: 'pb-timeline' }, items.map((it) => el('li', {},
+      }
+      case 'timeline': {
+        const list = visible(items, ['when', 'title', 'text']);
+        if (!edit && !list.length) return null;
+        return [el('ol', { class: 'pb-timeline' }, list.map((it) => el('li', {},
           F.text(it.when, set(it, 'when'), { cls: 'pb-when', placeholder: 'Semana 1', 'aria-label': 'Cuándo' }),
           F.text(it.title, set(it, 'title'), { cls: 'pb-strong', placeholder: 'Fase', 'aria-label': 'Fase' }),
           F.area(it.text, set(it, 'text'), { cls: 'is-soft', placeholder: 'Qué pasa en esta fase', 'aria-label': 'Detalle de la fase' }),
           itemTools(b, it),
         ))), addItem(b)];
-      case 'team':
-        return [el('div', { class: 'pb-team' }, items.map((it) => el('div', { class: 'pb-person' },
+      }
+      case 'team': {
+        const list = visible(items, ['name', 'role', 'text']);
+        if (!edit && !list.length) return null;
+        return [el('div', { class: 'pb-team' }, list.map((it) => el('div', { class: 'pb-person' },
           el('span', { class: 'pb-avatar', text: initials(it.name) }),
           F.text(it.name, set(it, 'name'), { cls: 'pb-strong', placeholder: 'Nombre', 'aria-label': 'Nombre' }),
           F.text(it.role, set(it, 'role'), { cls: 'is-soft', placeholder: 'Papel', 'aria-label': 'Papel' }),
           F.area(it.text, set(it, 'text'), { cls: 'is-soft', placeholder: 'Experiencia en una frase', 'aria-label': 'Experiencia' }),
           itemTools(b, it),
         ))), addItem(b)];
-      case 'testimonials':
-        return [el('div', { class: 'pb-quotes' }, items.map((it) => el('figure', { class: 'pb-quote' },
+      }
+      case 'testimonials': {
+        const list = visible(items, ['quote', 'name', 'role']);
+        if (!edit && !list.length) return null;
+        return [el('div', { class: 'pb-quotes' }, list.map((it) => el('figure', { class: 'pb-quote' },
           F.area(it.quote, set(it, 'quote'), { cls: 'pb-quote-text', placeholder: '«Lo que dijo»', 'aria-label': 'Testimonio' }),
           el('figcaption', {}, F.text(it.name, set(it, 'name'), { cls: 'pb-strong', placeholder: 'Nombre', 'aria-label': 'Quién lo dijo' }), F.text(it.role, set(it, 'role'), { cls: 'is-soft', placeholder: 'Cargo y empresa', 'aria-label': 'Cargo' })),
           itemTools(b, it),
         ))), addItem(b)];
-      case 'work':
-        return [el('div', { class: 'pb-work' }, items.map((it) => el('figure', { class: 'pb-shot' },
-          it.image ? el('img', { src: it.image, alt: it.title || '' }) : edit && el('span', { class: 'pb-shot-empty no-print' }, icon('image')),
+      }
+      case 'work': {
+        const list = visible(items, ['image', 'title', 'text']);
+        if (!edit && !list.length) return null;
+        return [el('div', { class: 'pb-work' }, list.map((it) => el('figure', { class: 'pb-shot' },
+          it.image ? el('img', { src: it.image, alt: it.title || '', loading: 'lazy', decoding: 'async' }) : edit && el('span', { class: 'pb-shot-empty no-print' }, icon('image')),
           edit && el('button', { type: 'button', class: 'sh-chip no-print pb-shot-pick', onclick: () => pickImage?.(it, changed) }, icon('upload'), it.image ? 'Cambiar imagen' : 'Poner imagen'),
           F.text(it.title, set(it, 'title'), { cls: 'pb-strong', placeholder: 'Proyecto', 'aria-label': 'Proyecto' }),
           F.area(it.text, set(it, 'text'), { cls: 'is-soft', placeholder: 'Qué se hizo y qué se logró', 'aria-label': 'Resultado' }),
           itemTools(b, it),
         ))), addItem(b)];
+      }
       case 'image':
         if (!edit && !b.image) return null;
         return el('figure', { class: 'pb-figure' },
-          b.image ? el('img', { src: b.image, alt: b.caption || b.title || '' }) : el('button', { type: 'button', class: 'pb-figure-empty no-print', onclick: () => pickImage?.(b, changed) }, icon('upload'), 'Subir una imagen'),
+          b.image ? el('img', { src: b.image, alt: b.caption || b.title || '', loading: 'lazy', decoding: 'async' }) : el('button', { type: 'button', class: 'pb-figure-empty no-print', onclick: () => pickImage?.(b, changed) }, icon('upload'), 'Subir una imagen'),
           edit && b.image && el('button', { type: 'button', class: 'sh-chip no-print pb-shot-pick', onclick: () => pickImage?.(b, changed) }, icon('upload'), 'Cambiar imagen'),
           F.text(b.caption, set(b, 'caption'), { cls: 'pb-caption is-soft', placeholder: 'Pie de foto (opcional)', 'aria-label': 'Pie de foto' }),
         );
@@ -213,9 +240,17 @@ export function renderBlocks(doc, { edit = false, F = VIEW, pricing, redraw, tou
     }
   }
 
+  const hasVisibleContent = (node) => {
+    if (!node) return false;
+    if (Array.isArray(node)) return node.some(hasVisibleContent);
+    if (node.tagName === 'IMG') return true;
+    if (typeof node.textContent === 'string' && node.textContent.trim().length > 0) return true;
+    return typeof node.querySelector === 'function' && Boolean(node.querySelector('img'));
+  };
+
   const nodes = blocks.map((b, i) => {
     const content = body(b);
-    const empty = !edit && (Array.isArray(content) ? !content.flat().filter(Boolean).some((n) => n.childElementCount || n.textContent) : !content);
+    const empty = !edit && !hasVisibleContent(content);
     if (empty && b.kind !== 'pricing') return null;
     const move = (step) => {
       const j = i + step;

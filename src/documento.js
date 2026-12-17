@@ -19,37 +19,44 @@ const own = new URLSearchParams(location.search).get('vista') === 'panel';
 let password = '';
 // Durante la ventana de transición (30 días), si el token aún vive solo en KV se usa el Worker como respaldo.
 let useLegacyFallback = false;
+let currentData = null;
+let pollTimer = 0;
+let polling = false;
+let isSignFormBusy = () => false;
 
-async function callLegacy(action = '', body = {}) {
+async function callLegacy(action = '', body = {}, { silent = false } = {}) {
+  const isOwn = own || silent;
   const res = await fetch(`/api/public/doc/${token}${action ? `/${action}` : ''}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ ...body, password, ...(own && !action ? { own: true } : {}) }),
+    body: JSON.stringify({ ...body, password, ...(isOwn && !action ? { own: true } : {}) }),
   });
   const data = await res.json().catch(() => ({}));
   return { ok: res.ok, status: res.status, data };
 }
 
-async function call(action = '', body = {}) {
-  if (useLegacyFallback) return callLegacy(action, body);
+async function call(action = '', body = {}, { silent = false } = {}) {
+  const isOwn = own || silent;
+  if (useLegacyFallback) return callLegacy(action, body, { silent });
   try {
     const res = await fetch(PUBLIC_DOC_URL, {
       method: 'POST',
       headers: { 'content-type': 'application/json', apikey: SUPABASE_KEY },
-      body: JSON.stringify({ token, action, ...body, password, ...(own && !action ? { own: true } : {}) }),
+      body: JSON.stringify({ token, action, ...body, password, ...(isOwn && !action ? { own: true } : {}) }),
     });
     const data = await res.json().catch(() => ({}));
-    if ((res.status === 404 || res.status === 410) && !action) {
-      const legacy = await callLegacy(action, body);
+    if ((res.status === 404 || res.status === 410) && !action && !silent) {
+      const legacy = await callLegacy(action, body, { silent });
       if (legacy.ok || legacy.status === 401) {
         useLegacyFallback = true;
         return legacy;
       }
     }
     return { ok: res.ok, status: res.status, data };
-  } catch {
+  } catch (err) {
+    if (silent || currentData) throw err;
     useLegacyFallback = true;
-    return callLegacy(action, body);
+    return callLegacy(action, body, { silent });
   }
 }
 
@@ -92,10 +99,10 @@ function gate(error = '') {
 
 /** Estado en palabras para la barra: lo que el cliente necesita saber. */
 function statusOf(doc, response) {
-  if (response.acceptedAt) return ['Aceptada', 'var(--income)'];
-  if (response.declinedAt) return ['Rechazada', 'var(--expense)'];
+  if (response?.acceptedAt || doc.status === 'accepted') return ['Aceptada', 'var(--income)'];
+  if (response?.declinedAt) return ['Rechazada', 'var(--expense)'];
   if (doc.status === 'void') return ['Anulada', 'var(--body)'];
-  if (doc.status === 'declined') return ['Ya no está vigente', 'var(--body)'];
+  if (doc.status === 'declined') return ['Rechazada', 'var(--expense)'];
   if (doc.type === 'invoice') {
     const t = totals(doc);
     if (t.total > 0 && t.paid >= t.total - 0.005) return ['Pagada', 'var(--income)'];
@@ -126,9 +133,10 @@ function signPad() {
   };
   const fit = (keep = true) => {
     const r = canvas.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return;
     if (keep && Math.round(r.width) === width) return;
     width = Math.round(r.width);
-    const ratio = Math.max(1, devicePixelRatio || 1);
+    const ratio = Math.min(2, Math.max(1, devicePixelRatio || 1));
     const old = keep && ink && canvas.width ? Object.assign(document.createElement('canvas'), { width: canvas.width, height: canvas.height }) : null;
     old?.getContext('2d').drawImage(canvas, 0, 0);
     canvas.width = Math.round(r.width * ratio);
@@ -141,6 +149,7 @@ function signPad() {
   };
   const wipe = () => {
     width = 0;
+    ink = false;
     fit(false);
   };
   const at = (e) => {
@@ -148,10 +157,15 @@ function signPad() {
     return [e.clientX - r.left, e.clientY - r.top];
   };
   canvas.addEventListener('pointerdown', (e) => {
+    if (canvas.width === 0) fit(false);
     drawing = true;
     canvas.setPointerCapture(e.pointerId);
+    const pt = at(e);
     ctx.beginPath();
-    ctx.moveTo(...at(e));
+    ctx.moveTo(pt[0], pt[1]);
+    ctx.lineTo(pt[0] + 0.01, pt[1] + 0.01);
+    ctx.stroke();
+    ink = true;
   });
   canvas.addEventListener('pointermove', (e) => {
     if (!drawing) return;
@@ -162,16 +176,30 @@ function signPad() {
   const end = () => { drawing = false; };
   canvas.addEventListener('pointerup', end);
   canvas.addEventListener('pointercancel', end);
+  const onResize = () => {
+    if (!canvas.isConnected) {
+      removeEventListener('resize', onResize);
+      return;
+    }
+    fit(true);
+  };
   requestAnimationFrame(() => fit(false));
-  addEventListener('resize', () => fit());
+  addEventListener('resize', onResize);
   return {
     canvas,
     clear: wipe,
+    resize: () => fit(true),
     hasInk: () => ink,
-    /** La firma se guarda a tamaño de pantalla, sin fondo: así pesa poco. */
+    /** Firma nítida hasta 2x (tope 1000 px de ancho), sin fondo para que pese poco. */
     image() {
       const r = canvas.getBoundingClientRect();
-      const out = Object.assign(document.createElement('canvas'), { width: Math.round(r.width), height: Math.round(r.height) });
+      const baseW = Math.max(1, r.width || canvas.width || 400);
+      const baseH = Math.max(1, r.height || canvas.height || 180);
+      const scale = Math.min(2, Math.max(1, devicePixelRatio || 1), 1000 / baseW);
+      const out = Object.assign(document.createElement('canvas'), {
+        width: Math.max(1, Math.round(baseW * scale)),
+        height: Math.max(1, Math.round(baseH * scale)),
+      });
       out.getContext('2d').drawImage(canvas, 0, 0, out.width, out.height);
       return out.toDataURL('image/png');
     },
@@ -194,35 +222,56 @@ function signCard(doc) {
   };
 
   const accept = el('button', { type: 'submit', class: 'pill lg' }, icon('pen'), 'Aceptar y firmar');
+  const declineToggle = el('button', { type: 'button', class: 'pill ghost', text: 'Rechazar', onclick: () => { declineBox.hidden = !declineBox.hidden; } });
   const form = el('form', { class: 'dc-sign-form' },
     el('div', { class: 'ng-field' }, el('span', { text: 'Cómo quieres firmar' }), seg([['typed', 'Escribir mi nombre'], ['drawn', 'Dibujar mi firma']], mode, (v) => {
       mode = v;
       typed.hidden = v !== 'typed';
       padBox.hidden = v !== 'drawn';
-      if (v === 'drawn') requestAnimationFrame(() => pad.clear());
+      if (v === 'drawn') requestAnimationFrame(() => pad.resize());
     }, 'Forma de firmar')),
     el('label', { class: 'ng-field' }, el('span', { text: 'Nombre completo' }), name),
     typed,
     padBox,
     el('label', { class: 'dc-agree' }, agree, el('span', { text: `He leído esta ${word} y la acepto con sus condiciones.` })),
-    el('div', { class: 'dc-sign-actions' }, accept, el('button', { type: 'button', class: 'pill ghost', text: 'Rechazar', onclick: () => declineBox.hidden = !declineBox.hidden })),
+    el('div', { class: 'dc-sign-actions' }, accept, declineToggle),
     msg,
   );
-  const reason = el('textarea', { rows: 3, maxLength: 160, placeholder: 'Si quieres, cuéntanos por qué (opcional).', 'aria-label': 'Motivo del rechazo' });
+  const reason = el('textarea', { rows: 3, maxLength: 500, placeholder: 'Si quieres, cuéntanos por qué (opcional).', 'aria-label': 'Motivo del rechazo' });
+  const declineBtn = el('button', {
+    type: 'button',
+    class: 'pill ghost danger',
+    text: `Rechazar la ${word}`,
+    onclick: async () => {
+      accept.disabled = true;
+      declineToggle.disabled = true;
+      declineBtn.disabled = true;
+      say('Enviando…');
+      let res;
+      try {
+        res = await call('decline', { reason: reason.value });
+      } catch {
+        res = { ok: false, data: {} };
+      }
+      if (!res.ok) {
+        accept.disabled = false;
+        declineToggle.disabled = false;
+        declineBtn.disabled = false;
+        return say(res.data?.error || 'No se pudo enviar. Inténtalo de nuevo.', 'error');
+      }
+      const nowIso = new Date().toISOString();
+      const next = {
+        ...currentData,
+        doc: { ...currentData.doc, status: res.data?.status || 'declined', updatedAt: res.data?.updatedAt || nowIso },
+        response: res.data?.response || { acceptedAt: '', name: '', mode: '', declinedAt: nowIso, reason: reason.value.trim() },
+      };
+      toast('Gracias. Hemos avisado de tu respuesta.');
+      applyAndScroll(next);
+    },
+  });
   const declineBox = el('div', { class: 'dc-decline', hidden: true },
     el('label', { class: 'ng-field' }, el('span', { text: 'Motivo' }), reason),
-    el('button', {
-      type: 'button',
-      class: 'pill ghost danger',
-      text: `Rechazar la ${word}`,
-      onclick: async () => {
-        say('Enviando…');
-        const { ok, data } = await call('decline', { reason: reason.value });
-        if (!ok) return say(data.error || 'No se pudo enviar.', 'error');
-        toast('Gracias. Hemos avisado de tu respuesta.');
-        load();
-      },
-    }),
+    declineBtn,
   );
 
   form.addEventListener('submit', async (e) => {
@@ -230,52 +279,167 @@ function signCard(doc) {
     if (name.value.trim().length < 2) return say('Escribe tu nombre completo.', 'error');
     if (mode === 'drawn' && !pad.hasInk()) return say('Dibuja tu firma en el recuadro.', 'error');
     if (!agree.checked) return say('Marca la casilla para aceptar.', 'error');
+    const padImage = mode === 'drawn' ? pad.image() : undefined;
     accept.disabled = true;
+    declineToggle.disabled = true;
+    declineBtn.disabled = true;
     say('Firmando…');
-    const { ok, data } = await call('accept', { name: name.value, mode, agree: true, image: mode === 'drawn' ? pad.image() : undefined });
-    accept.disabled = false;
-    if (!ok) return say(data.error || 'No se pudo firmar. Inténtalo de nuevo.', 'error');
-    toast('Firmado. ¡Gracias!');
-    load();
+    let res;
+    try {
+      res = await call('accept', { name: name.value.trim(), mode, agree: true, image: padImage });
+    } catch {
+      res = { ok: false, data: {} };
+    }
+    if (!res.ok) {
+      accept.disabled = false;
+      declineToggle.disabled = false;
+      declineBtn.disabled = false;
+      return say(res.data?.error || 'No se pudo firmar. Inténtalo de nuevo.', 'error');
+    }
+    const nowIso = new Date().toISOString();
+    const next = {
+      ...currentData,
+      doc: { ...currentData.doc, status: res.data?.status || 'accepted', updatedAt: res.data?.updatedAt || nowIso },
+      response: res.data?.response || { acceptedAt: nowIso, name: name.value.trim(), mode, declinedAt: '', reason: '' },
+      drawn: res.data?.drawn ?? (mode === 'drawn' ? padImage : currentData.drawn),
+    };
+    toast('Firmado. Gracias.');
+    applyAndScroll(next);
   });
 
-  return el('section', { class: 'dc-sign no-print' },
+  const section = el('section', { class: 'dc-sign no-print' },
     el('header', {}, el('h2', { text: `¿Te parece bien? Acepta la ${word}` }), el('p', { text: `Firma aquí y quedará registrado con la fecha y la hora. Validez hasta el ${dateText(doc.validUntil) || 'cierre del acuerdo'}.` })),
     form,
     declineBox,
   );
+  isSignFormBusy = () =>
+    section.isConnected &&
+    (accept.disabled ||
+      name.value.trim().length > 0 ||
+      pad.hasInk() ||
+      agree.checked ||
+      !declineBox.hidden ||
+      section.contains(document.activeElement));
+  return section;
 }
 
 // ── La página ──
 
-function render({ doc, business, response, drawn }) {
+async function printSheet() {
+  try {
+    const imgs = [...document.querySelectorAll('.ng-sheet img')];
+    for (const img of imgs) img.loading = 'eager';
+    await Promise.race([
+      Promise.all([
+        document.fonts?.ready ?? Promise.resolve(),
+        ...imgs.map((img) =>
+          img.complete
+            ? (typeof img.decode === 'function' ? img.decode().catch(() => {}) : Promise.resolve())
+            : new Promise((resolve) => {
+                img.addEventListener('load', resolve, { once: true });
+                img.addEventListener('error', resolve, { once: true });
+              }),
+        ),
+      ]),
+      new Promise((resolve) => setTimeout(resolve, 1800)),
+    ]);
+  } catch {
+    // Imprimir igualmente aunque una imagen tarde.
+  }
+  window.print();
+}
+
+function stateKey(data) {
+  if (!data) return '';
+  const r = data.response || {};
+  return [
+    data.doc?.status || '',
+    data.doc?.updatedAt || '',
+    r.acceptedAt || '',
+    r.declinedAt || '',
+    r.reason || '',
+    data.drawn ? '1' : '0',
+  ].join('|');
+}
+
+function applyAndScroll(next) {
+  render(next);
+  requestAnimationFrame(() => {
+    document.querySelector('.sh-accept')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+}
+
+function render(payload) {
+  currentData = payload;
+  const { doc, business = {}, response = {}, drawn = null } = payload;
+  isSignFormBusy = () => false;
   const title = `${DOC_TITLE[doc.type] || 'Documento'} ${doc.number || ''}`.trim();
   document.title = [doc.type === 'proposal' && doc.title ? doc.title : title, business.name].filter(Boolean).join(' · ');
   const [statusText, statusColor] = statusOf(doc, response);
   // Una factura anulada no se cobra, y lo anulado o rechazado ya no se firma.
   const closed = doc.status === 'void' || doc.status === 'declined';
   const link = doc.type === 'invoice' && !closed && totals(doc).due > 0.004 ? safeLink(doc.payment?.link) : '';
-  const signable = (doc.type === 'quote' || doc.type === 'proposal') && !closed && !response.acceptedAt && !response.declinedAt && !(doc.validUntil && doc.validUntil < todayISO());
+  const signable = (doc.type === 'quote' || doc.type === 'proposal') && !closed && !response.acceptedAt && !response.declinedAt && doc.status !== 'accepted' && !(doc.validUntil && doc.validUntil < todayISO());
 
   const brand = el('span', { class: 'ng-gchip dc-brand' },
-    business.logo && el('img', { src: business.logo, alt: '' }),
+    business.logo && el('img', { src: business.logo, alt: '', decoding: 'async' }),
     el('span', { text: business.name || 'Documento' }),
   );
-  const bar = el('header', { class: 'ng-ebar dc-bar' },
-    el('div', { class: 'ng-ebar-side' }, brand, el('span', { class: 'ng-gchip', text: title }), el('span', { class: 'ng-tag', style: { '--c': statusColor }, text: statusText })),
-    el('div', { class: 'ng-ebar-side is-end' },
-      el('button', { type: 'button', class: 'ng-gbtn is-wide', onclick: () => print() }, icon('printer'), el('span', { text: 'Imprimir o PDF' })),
-      link && el('a', { class: 'pill', href: link, target: '_blank', rel: 'noopener' }, icon('dollar'), 'Pagar en línea'),
+  const bar = el('header', { class: 'ng-ebar dc-bar no-print' },
+    el('div', { class: 'dc-bar-inner' },
+      el('div', { class: 'ng-ebar-side' }, brand, el('span', { class: 'ng-gchip dc-docnum', text: title }), el('span', { class: 'ng-tag', style: { '--c': statusColor }, text: statusText })),
+      el('div', { class: 'ng-ebar-side is-end' },
+        el('button', { type: 'button', class: 'ng-gbtn is-wide', onclick: printSheet }, icon('printer'), el('span', { text: 'Imprimir o PDF' })),
+        link && el('a', { class: 'pill', href: link, target: '_blank', rel: 'noopener' }, icon('dollar'), 'Pagar en línea'),
+      ),
     ),
   );
 
+  const bizName = (business.name || '').trim();
+  const footLabel = bizName && !bizName.toLowerCase().includes('schwarck studio')
+    ? `Documento enviado por ${bizName} con Schwarck Studio.`
+    : 'Documento enviado con Schwarck Studio.';
   app.replaceChildren(el('div', { class: 'ng-canvas dc-canvas' },
     el('div', { class: 'ng-sky', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')),
     bar,
     el('div', { class: 'ng-stage' }, el('div', { class: 'ng-sheet-wrap' }, renderSheet(doc, { logo: business.logo, response, drawnSrc: drawn || '' }))),
     signable && signCard(doc),
-    el('p', { class: 'dc-foot no-print', text: 'Documento enviado con el panel de Schwarck Developer.' }),
+    el('p', { class: 'dc-foot no-print', text: footLabel }),
   ));
+  scheduleRefresh();
+}
+
+async function refreshSilent() {
+  if (polling || !currentData || document.visibilityState !== 'visible' || isSignFormBusy()) return;
+  polling = true;
+  try {
+    const { ok, status, data } = await call('', {}, { silent: true });
+    if (ok && data?.doc && stateKey(data) !== stateKey(currentData)) {
+      render(data);
+    } else if (status === 410 && data?.error) {
+      stopRefresh();
+      gone(data.error);
+    }
+  } catch {
+    // Error puntual de red: se mantiene la vista actual.
+  } finally {
+    polling = false;
+  }
+}
+
+function stopRefresh() {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = 0;
+  }
+}
+
+function scheduleRefresh() {
+  stopRefresh();
+  if (!currentData) return;
+  const st = currentData.doc?.status;
+  if (st === 'void' || st === 'paid') return;
+  pollTimer = setInterval(refreshSilent, 25_000);
 }
 
 async function load() {
@@ -302,5 +466,8 @@ async function load() {
   render(data);
 }
 
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') refreshSilent();
+});
 addEventListener('hashchange', () => location.reload());
 load();

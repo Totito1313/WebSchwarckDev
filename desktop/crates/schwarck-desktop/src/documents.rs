@@ -9,12 +9,12 @@ use crate::{ModalKind, SchwarckApp, Section, forms};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, UnderlineStyle, Window, div, px,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 use schwarck_core::finance::{DocTotals, round2};
 use schwarck_core::models::{
-    BASE_CURRENCY, DocLineItem, DocRecord, csv_text, date_text_es, doc_issued, js_number, locale_cmp_es, money, short_date_es,
-    sum_base,
+    BASE_CURRENCY, DocEvent, DocLineItem, DocRecord, csv_text, date_text_es, doc_issued, js_number, locale_cmp_es, money,
+    short_date_es, sum_base,
 };
 use schwarck_ui::*;
 use std::collections::BTreeMap;
@@ -186,14 +186,39 @@ pub fn when_es(iso: &str) -> String {
     }
 }
 
-/// Lo que le pasó al documento (`DocHistory`), sin lo que solo sabe el enlace público (vista, firma).
+/// Lo que le pasó al documento (`DocHistory`), incluyendo aperturas, firma y rechazo del enlace público.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HistKind {
     Created,
     Sent,
+    Viewed,
+    Accepted,
+    Declined,
     Payment,
     Linked,
     Void,
+}
+
+fn hist_rank(k: HistKind) -> u8 {
+    match k {
+        HistKind::Created => 0,
+        HistKind::Sent => 1,
+        HistKind::Viewed => 2,
+        HistKind::Accepted | HistKind::Declined => 3,
+        HistKind::Payment => 4,
+        HistKind::Linked => 5,
+        HistKind::Void => 6,
+    }
+}
+
+fn hist_sort_key(at: &str) -> String {
+    if at.len() == 10 {
+        format!("{at}T00:00:00Z")
+    } else {
+        chrono::DateTime::parse_from_rfc3339(at)
+            .map(|dt| dt.with_timezone(&chrono::Utc).to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+            .unwrap_or_else(|_| at.to_string())
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -205,9 +230,15 @@ pub struct HistEntry {
     pub description: Option<String>,
 }
 
-/// `DocHistory` de `Documentos.jsx:328`: creado, emitido, pagos, convertida en factura y anulado,
-/// ordenados por su fecha (`at.localeCompare`).
+/// `DocHistory` sin lista explícita de eventos (usa `d.extra["pub"]` si está hidratado).
+#[cfg(test)]
 pub fn doc_history(d: &DocRecord, linked: Option<&DocRecord>) -> Vec<HistEntry> {
+    doc_history_with_events(d, linked, &[])
+}
+
+/// `DocHistory` de `Documentos.jsx:328`: creado, emitido, eventos públicos (vistas, firma, rechazo),
+/// pagos, convertida en factura y anulado, ordenados cronológicamente.
+pub fn doc_history_with_events(d: &DocRecord, linked: Option<&DocRecord>, events: &[DocEvent]) -> Vec<HistEntry> {
     fn or<'a>(a: &'a str, b: &'a str) -> &'a str {
         if a.is_empty() { b } else { a }
     }
@@ -225,7 +256,52 @@ pub fn doc_history(d: &DocRecord, linked: Option<&DocRecord>) -> Vec<HistEntry> 
         None,
     );
     if !d.number.is_empty() && d.status != "draft" {
-        add(or(&d.sent_at, &d.issue_date), HistKind::Sent, format!("Emitido como {}", d.number), None, None);
+        let sent_at = if !d.sent_at.is_empty() {
+            d.sent_at.as_str()
+        } else if !d.created_at.is_empty() && d.created_at.get(..10) == Some(d.issue_date.as_str()) {
+            d.created_at.as_str()
+        } else {
+            d.issue_date.as_str()
+        };
+        add(sent_at, HistKind::Sent, format!("Emitido como {}", d.number), None, None);
+    }
+    if !events.is_empty() {
+        for ev in events {
+            let at = ev.at();
+            match ev.event_type.as_str() {
+                "viewed" => add(at, HistKind::Viewed, "Abierta por el cliente".into(), None, None),
+                "accepted" => {
+                    let who = if ev.actor_name.trim().is_empty() { "Cliente" } else { ev.actor_name.trim() };
+                    let how = if ev.mode == "drawn" { "firma dibujada" } else { "firma escrita" };
+                    add(at, HistKind::Accepted, "Aceptada y firmada".into(), Some("Firmada".into()), Some(format!("{who} · {how}")));
+                }
+                "declined" => {
+                    let why = ev.reason.trim();
+                    add(at, HistKind::Declined, "Rechazada por el cliente".into(), Some("Rechazada".into()), (!why.is_empty()).then(|| why.to_string()));
+                }
+                _ => {}
+            }
+        }
+    } else if let Some(pub_v) = d.extra.get("pub") {
+        let pstr = |k: &str| pub_v.get(k).and_then(serde_json::Value::as_str).unwrap_or_default().trim();
+        let viewed = pstr("viewedAt");
+        if !viewed.is_empty() {
+            let views = pub_v.get("views").and_then(serde_json::Value::as_u64).unwrap_or(1);
+            let desc = (views > 1).then(|| format!("Vista {views} veces"));
+            add(viewed, HistKind::Viewed, "Abierta por el cliente".into(), None, desc);
+        }
+        let accepted = pstr("acceptedAt");
+        if !accepted.is_empty() {
+            let who = pstr("name");
+            let who = if who.is_empty() { "Cliente" } else { who };
+            let how = if pstr("mode") == "drawn" { "firma dibujada" } else { "firma escrita" };
+            add(accepted, HistKind::Accepted, "Aceptada y firmada".into(), Some("Firmada".into()), Some(format!("{who} · {how}")));
+        }
+        let declined = pstr("declinedAt");
+        if !declined.is_empty() {
+            let why = pstr("reason");
+            add(declined, HistKind::Declined, "Rechazada por el cliente".into(), Some("Rechazada".into()), (!why.is_empty()).then(|| why.to_string()));
+        }
     }
     for p in &d.payments {
         let parts: Vec<String> = [p.method.clone(), if p.rate != 0.0 { format!("tasa {}", js_number(p.rate)) } else { String::new() }]
@@ -247,7 +323,7 @@ pub fn doc_history(d: &DocRecord, linked: Option<&DocRecord>) -> Vec<HistEntry> 
     if d.status == "void" {
         add(or(&d.updated_at, &d.issue_date), HistKind::Void, "Anulado".into(), None, None);
     }
-    items.sort_by(|a, b| a.at.cmp(&b.at));
+    items.sort_by(|a, b| hist_sort_key(&a.at).cmp(&hist_sort_key(&b.at)).then_with(|| hist_rank(a.kind).cmp(&hist_rank(b.kind))));
     items
 }
 
@@ -748,7 +824,13 @@ fn render_grid(app: &SchwarckApp, doc_type: &'static str, rows: Vec<DocRow>, too
                     .items_center()
                     .gap_token(Space::S)
                     .child(person_avatar(&r.name, p))
-                    .child(div().flex_1().min_w(px(0.0)).truncate().text_color(p.fg).child(r.name.clone()))
+                    .child(div().flex_1().min_w(px(0.0)).truncate().text_color(p.fg).child(
+                        if d.doc_type == "proposal" && !d.title.trim().is_empty() {
+                            format!("{} · {}", r.name, d.title.trim())
+                        } else {
+                            r.name.clone()
+                        }
+                    ))
                     .into_any_element(),
             ];
             if app.docs_show_date {
@@ -901,7 +983,7 @@ fn row_menu_items(r: &DocRow, invoice: bool, p: Palette, cx: &mut Context<Schwar
                 .into_any_element(),
         );
     }
-    if !invoice && !matches!(r.s.as_str(), "void" | "declined" | "expired" | "accepted") {
+    if !invoice && d.invoice_id.is_empty() && !matches!(r.s.as_str(), "void" | "declined" | "expired") {
         let i_conv = id.clone();
         items.push(
             item("cv", IconName::FileText, "Convertir en factura", false)
@@ -1017,20 +1099,30 @@ pub fn render_doc_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
     } else {
         d.number.clone()
     };
+    let eyebrow_txt = if d.doc_type == "proposal" && !d.title.is_empty() && !d.number.is_empty() {
+        format!("{} · {}", d.type_label(), d.number)
+    } else {
+        d.type_label().to_string()
+    };
     let header = PageHeader::new(title, p)
         .back("dc-back", plural(&d.doc_type), crate::shared::cb0(cx, |this, w, cx| this.close_doc_page(w, cx)))
-        .eyebrow(d.type_label().to_string())
+        .eyebrow(eyebrow_txt)
         .badge(hero_chip_sized(st_label, st_tone, ChipVariant::Soft, ChipSize::Md, None, false, p))
         .description(format!("{name} · {}", date_text_es(&d.issue_date)))
         .action(doc_actions(app, &d, &s, &t, linked.as_ref(), p, cx));
 
-    // Las cuatro cifras (`grid-cols-2 lg:grid-cols-4`).
+    // Las cifras (`grid-cols-2 lg:grid-cols-4` en facturas, `3` en propuestas/cotizaciones sin huecos).
     let total_sub = match &d.equiv {
-        Some(e) if e.rate != 0.0 => format!("1 {cur} = {} {}", js_number(e.rate), e.currency),
+        Some(e) if e.rate != 0.0 => {
+            let strong = schwarck_core::editor::strongest(&cur, &e.currency);
+            let weak = if strong == cur { e.currency.as_str() } else { cur.as_str() };
+            format!("1 {strong} = {} {weak}", js_number(e.rate))
+        }
         _ => cur.clone(),
     };
-    let mut stats = div().w_full().grid().grid_cols(if wide { 4 } else { 2 }).gap_token(Space::M).child(stat("Total", money(t.total, &cur), total_sub, None, p));
-    if d.doc_type == "invoice" {
+    let is_invoice = d.doc_type == "invoice";
+    let mut stats = div().w_full().grid().grid_cols(if wide { if is_invoice { 4 } else { 3 } } else { 2 }).gap_token(Space::M).child(stat("Total", money(t.total, &cur), total_sub, None, p));
+    if is_invoice {
         let due_date = d.due_date.clone().unwrap_or_default();
         stats = stats
             .child(stat("Cobrado", money(t.paid, &cur), crate::shared::count_text(d.payments.len(), "pago", "pagos"), None, p))
@@ -1051,38 +1143,53 @@ pub fn render_doc_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
             p,
         ));
     }
-    // Sin el estado público del enlace, el escritorio no sabe si el cliente la abrió.
-    stats = stats.child(stat("El cliente", "Sin abrir", if d.has_share() { "Tiene enlace" } else { "Sin enlace compartido" }, None, p).icon(IconName::Eye));
+    let pub_v = d.extra.get("pub");
+    let pstr = |k: &str| pub_v.and_then(|v| v.get(k)).and_then(serde_json::Value::as_str).unwrap_or_default().trim().to_string();
+    let accepted_at = pstr("acceptedAt");
+    let declined_at = pstr("declinedAt");
+    let signer_name = pstr("name");
+    let decline_reason = pstr("reason");
+    let views = pub_v.and_then(|v| v.get("views")).and_then(serde_json::Value::as_u64).unwrap_or(0) as usize;
+    let last_view = {
+        let lv = pstr("lastViewAt");
+        if lv.is_empty() { pstr("viewedAt") } else { lv }
+    };
+    let (cli_val, cli_sub, cli_tone, cli_ico) = if !accepted_at.is_empty() {
+        let who = if signer_name.is_empty() { "Firmada".to_string() } else { signer_name.clone() };
+        ("Aceptada", format!("{who} · {}", when_es(&accepted_at)), Some(Tone::Success), IconName::CircleCheck)
+    } else if !declined_at.is_empty() {
+        ("Rechazada", format!("El {}", when_es(&declined_at)), Some(Tone::Danger), IconName::Xmark)
+    } else if views > 0 {
+        let sub = format!("{} · {}", crate::shared::count_text(views, "vez", "veces"), when_es(&last_view));
+        ("Abierta", sub, Some(Tone::Accent), IconName::Eye)
+    } else {
+        ("Sin abrir", if d.has_share() { "Tiene enlace".to_string() } else { "Sin enlace compartido".to_string() }, None, IconName::Eye)
+    };
+    stats = stats.child(stat("El cliente", cli_val, cli_sub, cli_tone, p).icon(cli_ico));
 
     let lines: Vec<&DocLineItem> = d.items.iter().filter(|it| !it.name.is_empty() || it.price != 0.0).collect();
     let lines_panel = panel("Líneas", None, None, lines_body(app, &d, &lines, &t, p), p);
 
-    // Panel «Cliente»: nombre, contacto de la copia del documento y «Ver ficha».
+    // Panel «Cliente»: nombre, empresa, contacto, dirección y «Ver ficha».
     let snap = d.customer.clone().unwrap_or_default();
     let contact: Vec<String> = [snap.email, snap.phone, snap.tax_id].into_iter().filter(|x| !x.is_empty()).collect();
-    let mut client_body = div()
-        .flex()
-        .flex_col()
-        .gap_token(Space::Xs)
-        .child(div().text_base().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(name.clone()))
-        .child(div().text_sm().text_color(p.muted).child(if contact.is_empty() { "Sin datos de contacto".to_string() } else { contact.join(" · ") }));
-    if !d.customer_id.is_empty() {
+    let see_client = (!d.customer_id.is_empty()).then(|| {
         let cid = d.customer_id.clone();
-        client_body = client_body.child(
-            div()
-                .id("dc-see-client")
-                .mt(px(8.0))
-                .self_start()
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(p.fg)
-                .cursor_pointer()
-                .hover(hover_underline(p))
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.open_customer(&cid, cx)))
-                .child("Ver ficha"),
-        );
-    }
+        hero_button_ex("dc-see-client", "Ver ficha", BtnVariant::Ghost, BtnSize::Sm, false, false, p)
+            .on_click(cx.listener(move |this, _ev, _w, cx| this.open_customer(&cid, cx)))
+            .into_any_element()
+    });
+    let client_body = client_info_body(name.clone(), snap.company, contact.join(" · "), snap.address, see_client, p);
     let mut side = div().flex().flex_col().gap_token(Space::L).min_w(px(0.0)).child(panel("Cliente", None, None, client_body, p));
+
+    if !accepted_at.is_empty() {
+        let drawn = d.pub_signature_uri().and_then(|u| crate::shared::photo_contain(app, &u, 260.0, 88.0));
+        let sub = if signer_name.is_empty() { crate::doc_sheet::stamp_text(&accepted_at) } else { format!("{signer_name} · {}", crate::doc_sheet::stamp_text(&accepted_at)) };
+        side = side.child(panel("Firma del cliente", None, None, doc_response_card(true, "Aceptada y firmada", drawn, Some(signer_name), None, sub, p), p));
+    } else if !declined_at.is_empty() {
+        let card = doc_response_card(false, "Rechazada", None, None, (!decline_reason.is_empty()).then_some(decline_reason), format!("El {}", crate::doc_sheet::stamp_text(&declined_at)), p);
+        side = side.child(panel("Respuesta del cliente", None, None, card, p));
+    }
 
     if d.doc_type == "invoice" {
         let body: AnyElement = if d.payments.is_empty() {
@@ -1116,7 +1223,8 @@ pub fn render_doc_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
         side = side.child(panel("Pagos", None, None, body, p));
     }
 
-    let hist = doc_history(&d, linked.as_ref());
+    let events = app.db.doc_events_for(&d.id).unwrap_or_default();
+    let hist = doc_history_with_events(&d, linked.as_ref(), &events);
     let hist_body: AnyElement = if hist.is_empty() {
         div().text_sm().text_color(p.muted).child("Sin movimientos todavía.").into_any_element()
     } else {
@@ -1127,29 +1235,35 @@ pub fn render_doc_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
                 let marker = match h.kind {
                     HistKind::Created => TimelineMarker::Icon(IconName::FileText, None),
                     HistKind::Sent => TimelineMarker::Icon(IconName::ArrowUpRightFromSquare, Some(p.accent)),
+                    HistKind::Viewed => TimelineMarker::Icon(IconName::Eye, Some(p.accent)),
+                    HistKind::Accepted => TimelineMarker::Icon(IconName::CircleCheck, Some(p.success)),
+                    HistKind::Declined => TimelineMarker::Icon(IconName::Xmark, Some(p.danger)),
                     HistKind::Payment => TimelineMarker::Icon(IconName::CircleDollar, Some(p.success)),
                     HistKind::Linked => TimelineMarker::Icon(IconName::FileText, Some(p.accent)),
                     HistKind::Void => TimelineMarker::Icon(IconName::Xmark, Some(p.danger)),
                 };
+                let badge_tone = if h.kind == HistKind::Declined { Tone::Danger } else { Tone::Success };
                 let title: AnyElement = match (h.kind, linked_id.clone()) {
                     (HistKind::Linked, Some(lid)) => div()
                         .id("dc-hist-linked")
                         .cursor_pointer()
-                        .hover(move |mut st| {
-                            st.text_style().underline = Some(UnderlineStyle { thickness: px(1.0), color: Some(p.fg), wavy: false });
-                            st
-                        })
+                        .hover(hover_underline(p))
                         .on_click(cx.listener(move |this, _ev, _w, cx| this.open_doc(&lid, cx)))
                         .child(h.title.clone())
                         .into_any_element(),
                     _ => div().child(h.title.clone()).into_any_element(),
                 };
-                TimelineItem { marker, title, badge: h.badge.map(|b| (b, Tone::Success)), trailing: when_es(&h.at), description: h.description }
+                TimelineItem { marker, title, badge: h.badge.map(|b| (b, badge_tone)), trailing: when_es(&h.at), description: h.description }
             })
             .collect();
         pro_timeline(items, p).into_any_element()
     };
-    side = side.child(panel("Historial", None, None, hist_body, p));
+    let hist_action = d.has_share().then(|| {
+        hero_button_icon("dc-hist-sync", IconName::ArrowRotateRight, "Actualizar", BtnVariant::Ghost, p)
+            .on_click(cx.listener(|this, _ev, _w, cx| this.trigger_sync(cx)))
+            .into_any_element()
+    });
+    side = side.child(panel("Historial", None, hist_action, hist_body, p));
     if let Some(files) = crate::archivos_view::owner_files_panel(app, "crm_docs", &d.id, p, cx) {
         side = side.child(files);
     }
@@ -1307,6 +1421,10 @@ fn doc_actions(app: &SchwarckApp, d: &DocRecord, s: &str, t: &DocTotals, linked:
     if key != "edit" {
         more.push(("edit", "Editar", "Líneas, diseño, enlace para el cliente e imprimir"));
     }
+    more.push(("pdf", "Ver en PDF", "Genera y abre el PDF del documento"));
+    if d.share_token_resolved().is_some() {
+        more.push(("copy-link", "Copiar enlace", "Copia el enlace público para el cliente"));
+    }
     if signable && linked.is_none() && key == "convert" {
         more.push(("convert-project", "Factura y proyecto", "Crea también el proyecto con su presupuesto"));
     }
@@ -1337,6 +1455,8 @@ fn doc_actions(app: &SchwarckApp, d: &DocRecord, s: &str, t: &DocTotals, linked:
             let ico = match k {
                 "convert-project" => IconName::Folder,
                 "edit" => IconName::ArrowUpRightFromSquare,
+                "pdf" => IconName::Printer,
+                "copy-link" => IconName::Copy,
                 "next-month" => IconName::Calendar,
                 "void" | "declined" => IconName::Xmark,
                 _ => IconName::FileText,
@@ -1369,12 +1489,21 @@ fn doc_actions(app: &SchwarckApp, d: &DocRecord, s: &str, t: &DocTotals, linked:
 impl SchwarckApp {
     /// `go('#/documentos/<id>')`: la ficha ocupa la lista de su tipo (los recibos, Facturas).
     pub fn open_doc(&mut self, id: &str, cx: &mut Context<Self>) {
-        let doc_type = self.snapshot.docs.iter().find(|d| d.id == id).map(|d| d.doc_type.clone()).unwrap_or_default();
+        let (doc_type, has_share) = self
+            .snapshot
+            .docs
+            .iter()
+            .find(|d| d.id == id)
+            .map(|d| (d.doc_type.clone(), d.has_share()))
+            .unwrap_or_default();
         self.go_section(list_section(&doc_type), cx);
         self.doc_page = Some(id.to_string());
         // «App del cliente» se vuelve a mirar al abrir (pudo crearse su portal mientras tanto).
         self.doc_edit.portal = None;
         self.fetch_line_photos(id, cx);
+        if has_share {
+            self.sync_quiet_if_stale(8_000, cx);
+        }
         cx.notify();
     }
 
@@ -1408,6 +1537,12 @@ impl SchwarckApp {
         match key {
             "pay" => self.open_payment(id, window, cx),
             "edit" => self.open_doc_editor(id, cx),
+            "pdf" => self.export_and_open_pdf(id, cx),
+            "copy-link" => {
+                if let Some(tok) = self.snapshot.docs.iter().find(|d| d.id == id).and_then(DocRecord::share_token_resolved).map(str::to_string) {
+                    self.copy_with_toast(schwarck_core::share::share_url(&tok), "Enlace copiado".to_string(), cx);
+                }
+            }
             "invoice" => {
                 let inv = self.snapshot.docs.iter().find(|d| d.id == id).map(|d| d.invoice_id.clone()).unwrap_or_default();
                 if !inv.is_empty() {
@@ -1732,6 +1867,41 @@ mod tests {
         let draft = DocRecord { status: "void".into(), issue_date: "2026-12-01".into(), updated_at: "2026-12-05".into(), ..Default::default() };
         let kinds: Vec<HistKind> = doc_history(&draft, None).iter().map(|x| x.kind).collect();
         assert_eq!(kinds, vec![HistKind::Created, HistKind::Void]);
+
+        // Propuesta con eventos públicos en el mismo día: Creado -> Emitido -> Abierta -> Aceptada.
+        let prop = DocRecord {
+            id: "m_p1".into(),
+            doc_type: "proposal".into(),
+            number: "PRO-2026-0009".into(),
+            status: "sent".into(),
+            issue_date: "2026-12-17".into(),
+            created_at: "2026-12-17T05:43:00Z".into(),
+            ..Default::default()
+        };
+        let events = vec![
+            DocEvent {
+                id: "ev1".into(),
+                doc_id: "m_p1".into(),
+                event_type: "viewed".into(),
+                occurred_at: "2026-12-17T05:45:00Z".into(),
+                ..Default::default()
+            },
+            DocEvent {
+                id: "ev2".into(),
+                doc_id: "m_p1".into(),
+                event_type: "accepted".into(),
+                actor_name: "Lucía Navarro".into(),
+                mode: "drawn".into(),
+                signature_path: "signatures/m_p1.png".into(),
+                occurred_at: "2026-12-17T05:47:00Z".into(),
+                ..Default::default()
+            },
+        ];
+        let hp = doc_history_with_events(&prop, None, &events);
+        let pk: Vec<HistKind> = hp.iter().map(|x| x.kind).collect();
+        assert_eq!(pk, vec![HistKind::Created, HistKind::Sent, HistKind::Viewed, HistKind::Accepted]);
+        assert_eq!(hp[3].badge.as_deref(), Some("Firmada"));
+        assert_eq!(hp[3].description.as_deref(), Some("Lucía Navarro · firma dibujada"));
     }
 
     #[test]

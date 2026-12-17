@@ -3024,21 +3024,42 @@ impl SchwarckApp {
         true
     }
 
-    /// Baja las fotos de las líneas de un documento que no estén en este equipo.
+    /// Baja las fotos de las líneas, el logo del negocio y la firma dibujada de un documento que no estén en este equipo.
     pub(crate) fn fetch_line_photos(&mut self, doc_id: &str, cx: &mut Context<Self>) {
-        let uris: Vec<String> = self.snapshot.docs.iter().filter(|d| d.id == doc_id).flat_map(|d| d.items.iter().map(|it| it.image().to_string())).filter(|u| !u.is_empty()).collect();
+        let mut uris: Vec<String> = self
+            .snapshot
+            .docs
+            .iter()
+            .filter(|d| d.id == doc_id)
+            .flat_map(|d| d.items.iter().map(|it| it.image().to_string()))
+            .filter(|u| !u.is_empty())
+            .collect();
+        if let Some(d) = self.snapshot.docs.iter().find(|d| d.id == doc_id)
+            && let Some(sig) = d.pub_signature_uri()
+            && !uris.contains(&sig)
+        {
+            uris.push(sig);
+        }
+        let logo = schwarck_core::negocio::text(&self.biz, "logo");
+        if logo.starts_with("storage://") && !uris.contains(&logo) {
+            uris.push(logo);
+        }
         if !uris.is_empty() {
             self.fetch_local_copies(uris, cx);
         }
     }
 
     pub fn open_doc_editor(&mut self, doc_id: &str, cx: &mut Context<Self>) {
+        let has_share = self.snapshot.docs.iter().find(|d| d.id == doc_id).is_some_and(DocRecord::has_share);
         self.editing_doc_id = Some(doc_id.to_string());
         self.doc_edit.menu = None;
         self.doc_edit.pick = None;
         self.selected_ids.clear();
         self.reset_main_scroll();
         self.nav_seq += 1;
+        if has_share {
+            self.sync_quiet_if_stale(8_000, cx);
+        }
         cx.notify();
     }
 
@@ -4991,6 +5012,7 @@ impl SchwarckApp {
                 .collect();
             brand.contact = parts.join(" · ");
         }
+        brand.logo_uri = ng::text(&self.biz, "logo").trim().to_string();
         brand
     }
 
@@ -5004,14 +5026,19 @@ impl SchwarckApp {
     }
 
     pub fn export_and_open_pdf(&mut self, doc_id: &str, cx: &mut Context<Self>) {
-        let Some(doc) = self.snapshot.docs.iter().find(|d| d.id == doc_id).cloned() else {
+        let fresh = self.db.list_docs().ok().and_then(|v| v.into_iter().find(|d| d.id == doc_id));
+        let Some(doc) = fresh.or_else(|| self.snapshot.docs.iter().find(|d| d.id == doc_id).cloned()) else {
             self.push_toast("Ese documento ya no existe", Tone::Danger, cx);
             return;
         };
         let cust = self.snapshot.customers.iter().find(|c| c.id == doc.customer_id).cloned();
-        // Las imágenes de las líneas salen en miniatura: la copia de este equipo de cada una (las
-        // subidas desde otro se bajan al abrir la hoja en el editor).
-        let image_bytes = |uri: &str| self.local_copy_of(uri).and_then(|p| std::fs::read(p).ok());
+        // Resuelve `storage://…` desde la copia local y `data:…` directamente (p. ej. el logo del estudio).
+        let image_bytes = |uri: &str| {
+            if uri.starts_with("data:") {
+                return schwarck_core::negocio::parse_data_url(uri).map(|(_, b)| b);
+            }
+            self.local_copy_of(uri).and_then(|p| std::fs::read(p).ok())
+        };
         let made = schwarck_pdf::export_doc_pdf_to_dir_with_images(self.pdf_dir(), &doc, cust.as_ref(), &self.pdf_brand(), &image_bytes);
         match made {
             Ok(path) => {

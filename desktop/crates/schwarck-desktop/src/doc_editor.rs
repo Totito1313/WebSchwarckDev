@@ -125,7 +125,6 @@ pub struct EdField {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EdMenu {
     Type,
-    Template,
     Currency,
     More,
     /// El asa de una línea.
@@ -196,6 +195,8 @@ pub struct DocEdit {
     pub dirty: bool,
     /// `updatedAt` de lo último leído o guardado (para notar cambios hechos fuera del editor).
     pub stamp: String,
+    /// Huella de `status` + `pub` (para refrescar cuando llega un evento de firma/vista sin cambiar `updatedAt`).
+    pub pub_stamp: String,
     pub panel: Option<EdPanel>,
     /// Panel saliente durante su animación de cierre (`380 -> 0 px`).
     pub aside_closing: Option<EdPanel>,
@@ -274,6 +275,7 @@ impl DocEdit {
             save_seq: 0,
             dirty: false,
             stamp: String::new(),
+            pub_stamp: String::new(),
             panel: None,
             aside_closing: None,
             aside_anim_seq: 0,
@@ -733,8 +735,8 @@ impl SchwarckApp {
         if self.doc_edit.dirty {
             return;
         }
-        match self.snapshot.docs.iter().find(|d| d.id == id).map(|d| d.updated_at.clone()) {
-            Some(stamp) if stamp != self.doc_edit.stamp => {
+        match self.snapshot.docs.iter().find(|d| d.id == id).map(|d| (d.updated_at.clone(), format!("{}|{}", d.status, d.extra.get("pub").map(|p| p.to_string()).unwrap_or_default()))) {
+            Some((stamp, pub_stamp)) if stamp != self.doc_edit.stamp || pub_stamp != self.doc_edit.pub_stamp => {
                 self.ed_load(&id);
                 self.ed_fetch_images(cx);
                 self.ed_remount();
@@ -748,9 +750,20 @@ impl SchwarckApp {
     }
 
     /// Lee los ajustes y el documento (`normalize(doc)`).
-    /// Baja las imágenes de la hoja que no estén en este equipo (subidas desde otro).
+    /// Baja las imágenes de la hoja, el logo del estudio y la firma dibujada que no estén en este equipo.
     fn ed_fetch_images(&mut self, cx: &mut Context<Self>) {
-        let uris = image_uris(&self.doc_edit.doc);
+        let mut uris = image_uris(&self.doc_edit.doc);
+        let sig_path = ed::text_of(self.doc_edit.doc.pointer("/pub/signaturePath"));
+        if let Some(sig_uri) = schwarck_core::models::signature_storage_uri(&sig_path)
+            && sig_uri.starts_with("storage://")
+            && !uris.contains(&sig_uri)
+        {
+            uris.push(sig_uri);
+        }
+        let logo = ed::text_of(self.doc_edit.settings.get("logo"));
+        if logo.starts_with("storage://") && !uris.contains(&logo) {
+            uris.push(logo);
+        }
         if !uris.is_empty() {
             self.fetch_local_copies(uris, cx);
         }
@@ -776,11 +789,13 @@ impl SchwarckApp {
             Ok(Some(mut v)) => {
                 ed::normalize(&mut v, &settings);
                 self.doc_edit.stamp = ed::text_of(v.get("updatedAt"));
+                self.doc_edit.pub_stamp = format!("{}|{}", ed::text_of(v.get("status")), v.get("pub").map(|p| p.to_string()).unwrap_or_default());
                 self.doc_edit.doc = v;
             }
             _ => {
                 self.doc_edit.doc = Value::Null;
                 self.doc_edit.stamp = String::new();
+                self.doc_edit.pub_stamp = String::new();
             }
         }
         self.doc_edit.settings = settings;
@@ -801,7 +816,11 @@ impl SchwarckApp {
                 if !rec.created_at.is_empty() {
                     d["createdAt"] = json!(rec.created_at);
                 }
+                if let Some(p) = rec.extra.get("pub") {
+                    d["pub"] = p.clone();
+                }
                 self.doc_edit.stamp = rec.updated_at;
+                self.doc_edit.pub_stamp = format!("{}|{}", ed::text_of(d.get("status")), d.get("pub").map(|p| p.to_string()).unwrap_or_default());
                 self.doc_edit.dirty = false;
                 self.refresh_data();
             }
@@ -1724,44 +1743,7 @@ impl SchwarckApp {
         let seq = self.doc_edit.menu_seq;
         let mut out: Vec<AnyElement> = Vec::new();
         let tertiary_fg = btn_fg(BtnVariant::Tertiary, p);
-
-        // Plantilla (`templateControl`).
-        if kind == "proposal" {
-            let open = self.doc_edit.menu == Some(EdMenu::Template) && in_bar == (self.view_w >= LG);
-            let mut wrap = div().relative().flex_none().child(
-                sm_btn(ElementId::Name(format!("ed-tpl-{tag}").into()), BtnVariant::Tertiary, false, p)
-                    .child(icon(IconName::FileText, 16.0, tertiary_fg))
-                    .child("Plantilla")
-                    .child(icon(IconName::ChevronDown, 14.0, tertiary_fg))
-                    .on_click(cx.listener(|this, _ev, _w, cx| this.ed_toggle_menu(EdMenu::Template, cx))),
-            );
-            if open {
-                let items: Vec<AnyElement> = ed::PROPOSAL_TEMPLATES
-                    .iter()
-                    .map(|(k, label, title, _)| {
-                        let key: &'static str = k;
-                        ed_item_rich(
-                            ElementId::Name(format!("ed-tpl-{key}").into()),
-                            None,
-                            *label,
-                            Some(if title.is_empty() { "Solo introducción y precio".into() } else { (*title).into() }),
-                            None,
-                            false,
-                            false,
-                            p,
-                        )
-                        .on_click(cx.listener(move |this, _ev, _w, cx| {
-                            this.ed_close_menu(cx);
-                            this.alert_seq += 1;
-                            this.doc_edit.ask = Some(EdAsk::Template(key));
-                        }))
-                        .into_any_element()
-                    })
-                    .collect();
-                wrap = wrap.child(ed_float("tpl", seq, 32.0, 6.0, false, ed_menu_panel(240.0, items, p)));
-            }
-            out.push(wrap.into_any_element());
-        }
+        // Las plantillas se abren desde el panel derecho unificado (`EdPanel::Templates`) en todos los tipos.
 
         if !receipt {
             // Cliente.

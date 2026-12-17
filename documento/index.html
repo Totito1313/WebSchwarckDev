@@ -11,6 +11,7 @@
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="preconnect" href="https://zblcnysojrogwbflived.supabase.co" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Allura&family=DM+Sans:wght@400;500;700&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap">
   <link rel="stylesheet" href="/src/negocio.css">
   <link rel="stylesheet" href="/src/negocio-propuesta.css">
@@ -19,7 +20,17 @@
 <body class="dc">
 <main data-app>
   <noscript><p class="ng-note">Para ver este documento hace falta JavaScript.</p></noscript>
-  <p class="ng-note" data-loading>Cargando…</p>
+  <div class="dc-skel" data-loading aria-label="Cargando documento">
+    <div class="dc-skel-bar"></div>
+    <div class="dc-skel-sheet">
+      <div class="dc-skel-row"><span class="dc-skel-title"></span><span class="dc-skel-badge"></span></div>
+      <span class="dc-skel-line is-short"></span>
+      <div class="dc-skel-grid"><span></span><span></span><span></span></div>
+      <span class="dc-skel-line"></span>
+      <span class="dc-skel-line"></span>
+      <span class="dc-skel-line is-mid"></span>
+    </div>
+  </div>
 </main>
 <div class="ng-toast" role="status" aria-live="polite" data-toast></div>
 <script type="module" src="/src/documento.js"></script>

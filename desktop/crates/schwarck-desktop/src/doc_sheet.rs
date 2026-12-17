@@ -369,25 +369,30 @@ impl SchwarckApp {
         let proposal = kind == "proposal";
         let receipt = kind == "receipt";
 
+        let logo_url = ed::text_of(self.doc_edit.settings.get("logo"));
+        let logo_sz = ed::number_of(st.get("logoSize")).filter(|v| *v > 0.0).unwrap_or(46.0) as f32;
+        let logo_el = crate::negocio_view::logo_view(self, &logo_url, if clean { logo_sz.clamp(36.0, 68.0) } else { logo_sz.clamp(24.0, 96.0) });
         let mut body = div().p(px(pad)).flex().flex_col();
-        if clean && !proposal {
+        if clean {
             let num = ed::text_of(doc.get("number"));
             let shown_num = if num.is_empty() { "Se numera al guardar".to_string() } else { num };
-            let logo_url = ed::text_of(self.doc_edit.settings.get("logo"));
-            let logo_sz = ed::number_of(st.get("logoSize")).filter(|v| *v > 0.0).unwrap_or(46.0) as f32;
-            let logo_el = crate::negocio_view::logo_view(self, &logo_url, logo_sz.clamp(36.0, 68.0));
             let biz_name = ed::text_of(doc.pointer("/from/name"));
             let initial = ed::initials(if biz_name.is_empty() { "S" } else { &biz_name });
-            body = body.child(paper_clean_header(
-                crate::doc_editor::title_of(&kind).to_uppercase(),
-                shown_num,
-                paper.accent,
-                logo_el,
-                initial,
-                logo_sz,
-            ));
+            if proposal {
+                let title_el = self.sh_proposal_title_clean(paper, window, cx).into_any_element();
+                body = body.child(paper_clean_header_with(Some("Propuesta"), title_el, shown_num, logo_el, initial, logo_sz));
+            } else {
+                body = body.child(paper_clean_header(
+                    crate::doc_editor::title_of(&kind).to_uppercase(),
+                    shown_num,
+                    paper.accent,
+                    logo_el,
+                    initial,
+                    logo_sz,
+                ));
+            }
         } else {
-            body = body.child(sh_top(&doc));
+            body = body.child(sh_top(&doc, logo_el));
             body = body.child(if proposal { self.sh_proposal_title(paper, window, cx) } else { sh_title(&kind, paper) });
         }
         body = body.child(self.sh_parties(paper, window, cx));
@@ -421,7 +426,7 @@ impl SchwarckApp {
                 body = body.child(self.sh_sections(paper, window, cx));
             }
         }
-        body = body.children(sh_accept(&doc));
+        body = body.children(sh_accept(self, &doc));
 
         let sw = self.doc_edit.sheet_w.clone();
         let mut sheet = div()
@@ -476,6 +481,15 @@ impl SchwarckApp {
         sh_mini(el, f, 96.0)
     }
 
+    /// Título editable de una propuesta en la cabecera limpia (proporcionado al lado del logo).
+    fn sh_proposal_title_clean(&mut self, paper: Paper, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let (el, f) = self.ed_input_styled("/title", EdKind::Area, "Título de la propuesta", paper.accent, false, window, cx);
+        sh_in(el, f)
+            .text_size(px(26.0))
+            .font_weight(if paper.mono { FontWeight::BOLD } else { FontWeight::EXTRA_BOLD })
+            .line_height(relative(1.16))
+    }
+
     /// El título de una propuesta (`FlatArea.sh-proposal-title`): grande y en el color del acento.
     fn sh_proposal_title(&mut self, paper: Paper, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let (el, f) = self.ed_input_styled("/title", EdKind::Area, "Título de la propuesta", paper.accent, false, window, cx);
@@ -498,9 +512,15 @@ impl SchwarckApp {
         let mut from = div().flex_1().min_w(px(0.0)).flex().flex_col().child(sh_label("De"));
         from = from.child(paper_underlined_field(self.sh_strong("/from/name", "Tu nombre o empresa", window, cx).into_any_element(), underlined));
         for (key, ph) in [("taxId", "RIF o cédula"), ("email", "Correo"), ("phone", "Teléfono"), ("website", "Web")] {
-            from = from.child(paper_underlined_field(self.sh_flat(&format!("/from/{key}"), EdKind::Text, ph, INK, window, cx).into_any_element(), underlined));
+            from = from.child(paper_underlined_field(
+                self.sh_flat(&format!("/from/{key}"), EdKind::Text, ph, INK, window, cx).text_size(px(paper.soft())).line_height(relative(1.38)).into_any_element(),
+                underlined,
+            ));
         }
-        from = from.child(paper_underlined_field(self.sh_flat("/from/address", EdKind::Area, "Dirección", INK, window, cx).into_any_element(), underlined));
+        from = from.child(paper_underlined_field(
+            self.sh_flat("/from/address", EdKind::Area, "Dirección", SOFT, window, cx).text_size(px(paper.soft())).line_height(relative(1.38)).into_any_element(),
+            underlined,
+        ));
         let from_extras = doc.pointer("/from/extraFields").and_then(Value::as_array).cloned().unwrap_or_default();
         for (idx, _) in from_extras.iter().enumerate() {
             let k = self.sh_flat(&format!("/from/extraFields/{idx}/label"), EdKind::Text, "Etiqueta", SOFT, window, cx).into_any_element();
@@ -521,7 +541,8 @@ impl SchwarckApp {
         if !receipt {
             from = from.child(
                 sh_button("sh-from-add-field", true, true, IconName::Plus, "Añadir campo", false)
-                    .mt(px(6.0))
+                    .mt_auto()
+                    .self_start()
                     .on_click(cx.listener(|this, _ev, _w, cx| {
                         this.ed_change(cx, |d, _| {
                             if !d.pointer("/from/extraFields").is_some_and(Value::is_array) {
@@ -545,9 +566,15 @@ impl SchwarckApp {
         let mut to = div().flex_1().min_w(px(0.0)).flex().flex_col().child(sh_label(to_label));
         to = to.child(paper_underlined_field(self.sh_strong("/customer/name", "Nombre del cliente", window, cx).into_any_element(), underlined));
         for (key, ph) in [("company", "Empresa"), ("taxId", "RIF, cédula o NIF"), ("email", "Correo"), ("phone", "Teléfono")] {
-            to = to.child(paper_underlined_field(self.sh_flat(&format!("/customer/{key}"), EdKind::Text, ph, INK, window, cx).into_any_element(), underlined));
+            to = to.child(paper_underlined_field(
+                self.sh_flat(&format!("/customer/{key}"), EdKind::Text, ph, INK, window, cx).text_size(px(paper.soft())).line_height(relative(1.38)).into_any_element(),
+                underlined,
+            ));
         }
-        to = to.child(paper_underlined_field(self.sh_flat("/customer/address", EdKind::Area, "Dirección", INK, window, cx).into_any_element(), underlined));
+        to = to.child(paper_underlined_field(
+            self.sh_flat("/customer/address", EdKind::Area, "Dirección", SOFT, window, cx).text_size(px(paper.soft())).line_height(relative(1.38)).into_any_element(),
+            underlined,
+        ));
         let to_extras = doc.pointer("/customer/extraFields").and_then(Value::as_array).cloned().unwrap_or_default();
         for (idx, _) in to_extras.iter().enumerate() {
             let k = self.sh_flat(&format!("/customer/extraFields/{idx}/label"), EdKind::Text, "Etiqueta", SOFT, window, cx).into_any_element();
@@ -568,7 +595,8 @@ impl SchwarckApp {
         if !receipt {
             to = to.child(
                 sh_button("sh-to-add-field", true, true, IconName::Plus, "Añadir campo", false)
-                    .mt(px(6.0))
+                    .mt_auto()
+                    .self_start()
                     .on_click(cx.listener(|this, _ev, _w, cx| {
                         this.ed_change(cx, |d, _| {
                             if !d.pointer("/customer/extraFields").is_some_and(Value::is_array) {
@@ -621,7 +649,7 @@ impl SchwarckApp {
         if receipt && !inv.is_empty() {
             dates = dates.child(sh_label("Factura").mt(px(14.0))).child(div().py(px(3.0)).font_weight(FontWeight::MEDIUM).child(inv));
         }
-        div().flex().gap(px(28.0)).mb(px(36.0)).child(from).child(to).child(dates)
+        paper_parties_row(from.gap_token(Space::Xs), to.gap_token(Space::Xs), dates)
     }
 
     /// `DateIn`: la fecha como la enseña el campo de fecha del navegador, con su calendario.
@@ -2105,16 +2133,17 @@ fn hsla_rgba(r: u8, g: u8, b: u8, a: f32) -> Hsla {
     hxa(((r as u32) << 24) | ((g as u32) << 16) | ((b as u32) << 8) | alpha)
 }
 
-/// `sh-top`: el logo (aquí, su hueco) y el número.
-fn sh_top(doc: &Value) -> Div {
+/// `sh-top`: el logo del estudio (si existe) y el número.
+fn sh_top(doc: &Value, logo_el: Option<AnyElement>) -> Div {
     let num = ed::text_of(doc.get("number"));
-    let logo = ed::number_of(doc.pointer("/style/logoSize")).filter(|v| *v > 0.0).unwrap_or(44.0).clamp(20.0, 120.0);
+    let logo = ed::number_of(doc.pointer("/style/logoSize")).filter(|v| *v > 0.0).unwrap_or(44.0).clamp(24.0, 96.0);
+    let left = logo_el.unwrap_or_else(|| div().w(px(1.0)).h(px(logo as f32)).into_any_element());
     div()
         .flex()
         .items_start()
         .justify_between()
         .gap(px(16.0))
-        .child(div().w(px(1.0)).h(px(logo as f32)))
+        .child(left)
         .child(
             div()
                 .flex()
@@ -2150,8 +2179,8 @@ fn sh_title(kind: &str, paper: Paper) -> Div {
         .child(text)
 }
 
-/// `acceptance(response)`: la firma o el rechazo del cliente desde el enlace.
-fn sh_accept(doc: &Value) -> Option<Div> {
+/// `acceptance(response)`: la firma (dibujada o escrita) o el rechazo del cliente desde el enlace.
+fn sh_accept(app: &SchwarckApp, doc: &Value) -> Option<Div> {
     if !ed::is_signable(doc) {
         return None;
     }
@@ -2159,35 +2188,20 @@ fn sh_accept(doc: &Value) -> Option<Div> {
     let accepted = ed::text_of(p.get("acceptedAt"));
     let declined = ed::text_of(p.get("declinedAt"));
     let name = ed::text_of(p.get("name"));
-    let frame = |ok: bool| {
-        let (tone, border_a) = if ok { (0x1f9d46, 0.40) } else { (0xe0352b, 0.35) };
-        let c = hx(tone);
-        bw(div(), 1.5)
-            .border_color(c.opacity(border_a))
-            .bg(mix(tone, 0.05, WHITE))
-            .mt(px(34.0))
-            .px(px(20.0))
-            .py(px(18.0))
-            .rounded(px(16.0))
-            .flex()
-            .flex_col()
-            .items_start()
-            .gap(px(6.0))
-    };
     if !accepted.is_empty() {
-        return Some(
-            frame(true)
-                .child(sh_label("Aceptado y firmado").mb(px(0.0)))
-                .child(div().font_family("Segoe Script").text_size(px(46.0)).line_height(relative(1.05)).child(name.clone()))
-                .child(div().text_color(hx(SOFT)).text_size(px(13.0)).child(format!("{name} · {}", stamp_text(&accepted)))),
-        );
+        let sig_path = ed::text_of(p.get("signaturePath"));
+        let drawn = schwarck_core::models::signature_storage_uri(&sig_path)
+            .and_then(|u| crate::shared::photo_contain(app, &u, 280.0, 96.0));
+        let body = drawn.or_else(|| {
+            (!name.is_empty()).then(|| div().font_family("Segoe Script").text_size(px(44.0)).line_height(relative(1.05)).child(name.clone()).into_any_element())
+        });
+        let sub = if name.is_empty() { stamp_text(&accepted) } else { format!("{name} · {}", stamp_text(&accepted)) };
+        return Some(paper_accept_card(true, "ACEPTADO Y FIRMADO", body, sub));
     }
     if !declined.is_empty() {
-        return Some(
-            frame(false)
-                .child(sh_label("Rechazado").mb(px(0.0)))
-                .child(div().text_color(hx(SOFT)).text_size(px(13.0)).child(format!("El {}", stamp_text(&declined)))),
-        );
+        let reason = ed::text_of(p.get("reason"));
+        let body = (!reason.is_empty()).then(|| div().text_sm().text_color(hx(INK)).child(reason).into_any_element());
+        return Some(paper_accept_card(false, "RECHAZADO", body, format!("El {}", stamp_text(&declined))));
     }
     None
 }

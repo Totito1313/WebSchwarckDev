@@ -21,15 +21,25 @@ const label = (text) => el('span', { class: 'sh-label', text });
 /** Firma o rechazo del cliente, con fecha y hora. */
 export function acceptance(response, drawnSrc) {
   if (response?.acceptedAt) {
+    let sigNode;
+    if (drawnSrc) {
+      sigNode = el('img', { class: 'sh-accept-drawn', src: drawnSrc, alt: `Firma de ${response.name || ''}`, decoding: 'async' });
+      sigNode.addEventListener('error', () => {
+        sigNode.replaceWith(el('span', { class: 'sh-accept-typed', text: response.name || '' }));
+      }, { once: true });
+    } else {
+      sigNode = el('span', { class: 'sh-accept-typed', text: response.name || '' });
+    }
     return el('section', { class: 'sh-accept is-ok' },
       el('span', { class: 'sh-label', text: 'Aceptado y firmado' }),
-      drawnSrc ? el('img', { class: 'sh-accept-drawn', src: drawnSrc, alt: `Firma de ${response.name}` }) : el('span', { class: 'sh-accept-typed', text: response.name }),
-      el('small', { text: `${response.name} · ${stampText(response.acceptedAt)}` }),
+      sigNode,
+      el('small', { text: [response.name, stampText(response.acceptedAt)].filter(Boolean).join(' · ') }),
     );
   }
   if (response?.declinedAt) {
     return el('section', { class: 'sh-accept is-no' },
       el('span', { class: 'sh-label', text: 'Rechazado' }),
+      response.reason && el('p', { class: 'sh-accept-reason', text: response.reason }),
       el('small', { text: `El ${stampText(response.declinedAt)}` }),
     );
   }
@@ -50,7 +60,7 @@ export function renderSheet(doc, { logo = '', response = null, drawnSrc = '' } =
     el('div', { class: 'sh-items-head' }, el('span', { text: doc.type === 'receipt' ? 'Concepto' : 'Descripción' }), el('span', { text: doc.type === 'receipt' ? '' : 'Cant.' }), el('span', { text: doc.type === 'receipt' ? '' : 'Precio' }), el('span', { text: 'Importe' })),
     (doc.items || []).filter((it) => it.name || it.price).map((it) => el('div', { class: 'sh-item' },
       el('div', { class: `sh-item-desc${it.image ? ' has-media' : ''}` },
-        it.image && el('div', { class: 'sh-item-media' }, el('img', { src: it.image, alt: '' })),
+        it.image && el('div', { class: 'sh-item-media' }, el('img', { src: it.image, alt: '', loading: 'lazy', decoding: 'async' })),
         el('div', { class: 'sh-item-fields' }, el('span', { class: 'sh-line is-strong', text: it.name }), it.description && el('span', { class: 'sh-line is-soft', text: it.description })),
       ),
       el('span', { class: 'sh-num', text: doc.type === 'receipt' ? '' : [numText(it.qty), it.unit && unitText(it.unit, it.qty)].filter(Boolean).join(' ') }),
@@ -124,10 +134,11 @@ export function renderSheet(doc, { logo = '', response = null, drawnSrc = '' } =
 
   const isProposal = doc.type === 'proposal';
   const isClean = !st.layout || st.layout === 'clean';
+  const firstName = String(c.name || '').trim().split(/\s+/)[0] || '';
   const blocks = Array.isArray(doc.blocks) ? doc.blocks : [];
   let content;
   if (isProposal) {
-    content = renderBlocks(doc, { pricing: () => [itemsTable(), el('div', { class: 'sh-foot' }, payBox(), totalsBox())] });
+    content = renderBlocks(doc, { firstName, pricing: () => [itemsTable(), el('div', { class: 'sh-foot' }, payBox(), totalsBox())] });
   } else {
     const rawBody = Array.isArray(doc.sectionOrder?.body) ? [...doc.sectionOrder.body] : [];
     const expected = ['items', 'payment_totals', ...blocks.filter((b) => b?.id).map((b) => `block:${b.id}`)];
@@ -139,7 +150,7 @@ export function renderSheet(doc, { logo = '', response = null, drawnSrc = '' } =
       if (key.startsWith('block:')) {
         const bid = key.slice(6);
         const found = blocks.find((b) => b?.id === bid);
-        return found ? renderBlocks({ ...doc, blocks: [found] }, {}) : [];
+        return found ? renderBlocks({ ...doc, blocks: [found] }, { firstName }) : [];
       }
       return [];
     });
@@ -157,19 +168,28 @@ export function renderSheet(doc, { logo = '', response = null, drawnSrc = '' } =
   });
 
   const cleanInitial = ((f.name || 'S').trim().split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2) || 'S').toUpperCase();
-  const headerNodes = isClean && !isProposal
+  const cleanLogo = () => {
+    if (!logo) return el('span', { class: 'sh-logo-monogram', text: cleanInitial });
+    const img = el('img', { class: 'sh-logo sh-logo-badge', src: logo, alt: f.name || '', decoding: 'async' });
+    img.addEventListener('error', () => {
+      img.replaceWith(el('span', { class: 'sh-logo-monogram', text: cleanInitial }));
+    }, { once: true });
+    return img;
+  };
+  const headerNodes = isClean
     ? [
         el('header', { class: 'sh-top sh-top-clean' },
           el('div', { class: 'sh-clean-left' },
-            el('h1', { class: 'sh-title sh-title-clean', text: DOC_TITLE[doc.type] || '' }),
+            isProposal && el('span', { class: 'sh-eyebrow', text: DOC_TITLE.proposal }),
+            el('h1', { class: `sh-title sh-title-clean${isProposal ? ' is-proposal' : ''}`, text: isProposal ? doc.title || 'Propuesta' : DOC_TITLE[doc.type] || '' }),
             el('span', { class: 'sh-num' }, el('span', { class: 'sh-hash', text: '#' }), el('span', { text: doc.number || '' })),
           ),
-          logo ? el('img', { class: 'sh-logo sh-logo-badge', src: logo, alt: f.name || '' }) : el('span', { class: 'sh-logo-monogram', text: cleanInitial }),
+          cleanLogo(),
         ),
       ]
     : [
         el('header', { class: 'sh-top' },
-          logo ? el('img', { class: 'sh-logo', src: logo, alt: f.name || '' }) : el('span', { class: 'sh-logo is-empty' }),
+          logo ? el('img', { class: 'sh-logo', src: logo, alt: f.name || '', decoding: 'async' }) : el('span', { class: 'sh-logo is-empty' }),
           el('span', { class: 'sh-num' }, el('span', { class: 'sh-hash', text: '#' }), el('span', { text: doc.number || '' })),
         ),
         el('h1', { class: `sh-title${isProposal ? ' is-proposal' : ''}`, text: isProposal ? doc.title || 'Propuesta' : DOC_TITLE[doc.type] || '' }),

@@ -323,6 +323,12 @@ impl SchwarckApp {
                     .child(
                         hero_button_md("ed-share-open", Some(IconName::ArrowUpRightFromSquare), "Abrir", BtnVariant::Secondary, p)
                             .on_click(cx.listener(move |_this, _ev, _w, cx| cx.open_url(&panel_url))),
+                    )
+                    .child(
+                        sm_btn("ed-share-refresh", BtnVariant::Ghost, true, p)
+                            .tip("Comprobar estado del enlace", p)
+                            .child(icon(IconName::ArrowRotateRight, 16.0, btn_fg(BtnVariant::Ghost, p)))
+                            .on_click(cx.listener(|this, _ev, _w, cx| this.trigger_sync(cx))),
                     ),
             );
             let line = |ico: IconName, text: String| div().flex().items_center().gap_token(Space::S).child(icon(ico, 16.0, p.muted)).child(text);
@@ -356,34 +362,22 @@ impl SchwarckApp {
                 let accepted = ed::text_of(publ.get("acceptedAt"));
                 let declined = ed::text_of(publ.get("declinedAt"));
                 if !accepted.is_empty() {
-                    col = col.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_token(Space::S)
-                            .rounded_token(Radius::Card)
-                            .bg(p.success.opacity(0.1))
-                            .p_token(Space::M)
-                            .child(div().flex().child(hero_chip_sized("Aceptada y firmada", Tone::Success, ChipVariant::Soft, ChipSize::Sm, Some(IconName::CircleCheck), false, p)))
-                            .child(div().font_family("Segoe Script").text_size(px(30.0)).text_color(p.fg).child(name.clone()))
-                            .child(div().text_xs().text_color(p.muted).child(format!("{name} · {}", stamp_text(&accepted)))),
-                    );
+                    let sig_path = ed::text_of(publ.get("signaturePath"));
+                    let drawn = schwarck_core::models::signature_storage_uri(&sig_path)
+                        .and_then(|u| crate::shared::photo_contain(self, &u, 280.0, 88.0));
+                    let sub = if name.is_empty() { stamp_text(&accepted) } else { format!("{name} · {}", stamp_text(&accepted)) };
+                    col = col.child(doc_response_card(true, "Aceptada y firmada", drawn, Some(name), None, sub, p));
                 } else if !declined.is_empty() {
                     let reason = ed::text_of(publ.get("reason"));
-                    col = col.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_token(Space::Xs)
-                            .rounded_token(Radius::Card)
-                            .bg(p.danger.opacity(0.1))
-                            .p_token(Space::M)
-                            .text_sm()
-                            .text_color(p.fg)
-                            .child(div().font_weight(FontWeight::BOLD).child("Rechazada"))
-                            .child(div().text_xs().text_color(p.muted).child(format!("El {}", stamp_text(&declined))))
-                            .when(!reason.is_empty(), |d| d.child(format!("Motivo: {reason}"))),
-                    );
+                    col = col.child(doc_response_card(
+                        false,
+                        "Rechazada",
+                        None,
+                        None,
+                        (!reason.is_empty()).then_some(reason),
+                        format!("El {}", stamp_text(&declined)),
+                        p,
+                    ));
                 } else {
                     col = col.child(muted("Esperando respuesta del cliente.".into()));
                 }

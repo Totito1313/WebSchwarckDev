@@ -368,7 +368,8 @@ pub fn new_doc(kind: &str, customer: Option<&Customer>, s: &Settings, templates:
             style.insert(k.clone(), v.clone());
         }
     }
-    if kind == "proposal" {
+    let is_clean = style.get("layout").and_then(Value::as_str).is_none_or(|l| l.is_empty() || l == "clean");
+    if kind == "proposal" && !is_clean && style.get("cover").and_then(Value::as_str).unwrap_or("none") == "none" {
         style.insert("cover".into(), json!("sky"));
     }
     json!({
@@ -436,10 +437,35 @@ pub fn change_currency(doc: &mut Value, code: &str) {
     }
 }
 
+/// Reemplaza el marcador `[nombre]` en `blocks[*].body` y `notes` por el primer nombre del cliente.
+pub fn substitute_customer_name(doc: &mut Value) {
+    let full = doc.pointer("/customer/name").and_then(Value::as_str).unwrap_or_default().trim();
+    let Some(first) = full.split_whitespace().next().filter(|s| !s.is_empty()) else { return };
+    let first = first.to_string();
+    let replace = |s: &str| -> Option<String> {
+        if s.contains("[nombre]") {
+            Some(s.replace("[nombre]", &first))
+        } else {
+            None
+        }
+    };
+    if let Some(blocks) = doc.get_mut("blocks").and_then(Value::as_array_mut) {
+        for b in blocks {
+            if let Some(body) = b.get("body").and_then(Value::as_str).and_then(replace) {
+                b["body"] = Value::String(body);
+            }
+        }
+    }
+    if let Some(notes) = doc.get("notes").and_then(Value::as_str).and_then(replace) {
+        doc["notes"] = Value::String(notes);
+    }
+}
+
 /// `setCustomer(doc, c)`: copia sus datos, moneda (si aún no hay precios) e impuesto por defecto.
 pub fn set_customer(doc: &mut Value, c: &Customer) {
     doc["customerId"] = json!(c.id);
     doc["customer"] = snapshot_customer(Some(c));
+    substitute_customer_name(doc);
     let untouched = doc
         .get("items")
         .and_then(Value::as_array)
@@ -1041,6 +1067,7 @@ pub fn apply_template(doc: &mut Value, key: &str) {
             meta.lines.iter().map(|(n, d)| line(n, d)).collect()
         };
         doc["items"] = Value::Array(items);
+        substitute_customer_name(doc);
         return;
     }
     let (_, _, title, lines) = proposal_template(key);
@@ -1048,6 +1075,7 @@ pub fn apply_template(doc: &mut Value, key: &str) {
     doc["blocks"] = Value::Array(template_blocks(key));
     let items: Vec<Value> = if lines.is_empty() { vec![line("", "")] } else { lines.iter().map(|(n, d)| line(n, d)).collect() };
     doc["items"] = Value::Array(items);
+    substitute_customer_name(doc);
 }
 
 /* ── Orden de secciones (`sectionOrder`) y plantillas personales ───────── */
@@ -1203,6 +1231,7 @@ pub fn apply_user_template(doc: &mut Value, payload: &Value) {
     if let Some(notes) = payload.get("notes").and_then(Value::as_str) {
         doc["notes"] = json!(notes);
     }
+    substitute_customer_name(doc);
     if let Some(sections) = payload.get("sections").and_then(Value::as_array) {
         let fresh: Vec<Value> = sections
             .iter()
@@ -1425,12 +1454,19 @@ mod tests {
         assert_eq!(d["style"]["layout"], "clean");
         assert!(d["tax"].is_null());
         let p = new_doc("proposal", None, &s, &[]);
-        assert_eq!(p["style"]["cover"], "sky");
+        assert_eq!(p["style"]["cover"], "none", "en diseño limpio las propuestas nacen igual de limpias");
+        let mut bold_s = s.clone();
+        bold_s.insert("style".into(), json!({ "layout": "bold" }));
+        assert_eq!(new_doc("proposal", None, &bold_s, &[])["style"]["cover"], "sky");
         assert_eq!(p["validUntil"], add_days_iso(&today_iso(), 15));
         assert!(p["payment"].is_null());
         let mut auto = s.clone();
         auto.insert("autoTax".into(), json!(true));
         assert_eq!(new_doc("quote", None, &auto, &[])["tax"], json!({ "label": "IVA", "rate": 16.0 }));
+        let mut with_tpl = new_doc("proposal", None, &s, &[]);
+        apply_template(&mut with_tpl, "web");
+        set_customer(&mut with_tpl, &c);
+        assert!(with_tpl["blocks"][0]["body"].as_str().unwrap().starts_with("Hola Ana:"));
     }
 
     #[test]

@@ -668,7 +668,10 @@ pub(crate) fn logo_view(app: &SchwarckApp, url: &str, side: f32) -> Option<AnyEl
         return Some(brand_logo(side).into_any_element());
     }
     // Entero dentro de su caja (sin estirarse ni salirse), sea cuadrado, ancho o alto.
-    app.neg.logo_image(url).map(|image| img(image).size(px(side)).object_fit(gpui::ObjectFit::Contain).into_any_element())
+    app.neg
+        .logo_image(url)
+        .map(|image| img(image).size(px(side)).object_fit(gpui::ObjectFit::Contain).into_any_element())
+        .or_else(|| app.local_copy_of(url).map(|path| img(path).size(px(side)).object_fit(gpui::ObjectFit::Contain).into_any_element()))
 }
 
 /* ── La pantalla ─────────────────────────────────────────────────────── */
