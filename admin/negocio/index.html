@@ -2,88 +2,19 @@
 <html lang="es">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Negocio | Schwarck</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Negocio | Panel Schwarck</title>
   <meta name="robots" content="noindex, nofollow">
-  <meta name="theme-color" content="#f1f2f3" data-light="#f1f2f3" data-dark="#000000">
-  <script>try{var t=localStorage.getItem('theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+  <meta name="theme-color" content="#f1f2f3">
+  <script>try{var t=localStorage.getItem('heroui-theme')||'system';if(t==='system')t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t);document.documentElement.classList.add(t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.content=t==='dark'?'#000000':'#f1f2f3'}catch(e){}</script>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="/src/studio.css">
-  <link rel="stylesheet" href="/src/admin.css">
-  <link rel="stylesheet" href="/src/panel.css">
-  <link rel="stylesheet" href="/src/panel-pages.css">
 </head>
-<body class="pn" data-panel="negocio">
-
-<main class="wrap pg">
-  <section class="pg-head" style="--i:0">
-    <div>
-      <h1>Negocio</h1>
-      <p class="pg-lead">Se trabaja en Schwarck Desktop y en la app del teléfono. En la web solo quedan los documentos que abre el cliente con su enlace.</p>
-    </div>
-  </section>
-
-  <section class="pg-flow" style="--i:1">
-    <div class="pg-title">
-      <h2>Documentos en línea</h2>
-      <p>schwarckdev.com/documento/ · el enlace no pasa por ningún servidor</p>
-    </div>
-    <div class="pg-grid" style="--min: 240px">
-      <article class="pg-card">
-        <div class="pg-doc"><div><strong>Factura</strong><span>#número</span></div><i style="width: 70%"></i><i style="width: 55%"></i><hr><div><i style="width: 30%"></i><strong>Total</strong></div></div>
-        <p>La ve, la imprime o la guarda en PDF y, si pusiste enlace de pago, paga en línea.</p>
-      </article>
-      <article class="pg-card">
-        <div class="pg-doc"><div><strong>Cotización</strong><span>#número</span></div><i style="width: 70%"></i><i style="width: 55%"></i><hr><div><i style="width: 30%"></i><strong>Total</strong></div></div>
-        <p>La acepta y la firma, escribiendo su nombre o dibujándola, o la rechaza con un motivo.</p>
-      </article>
-      <article class="pg-card">
-        <div class="pg-doc"><div><strong>Propuesta</strong><span>#número</span></div><i style="width: 70%"></i><i style="width: 55%"></i><hr><div><i style="width: 30%"></i><strong>Total</strong></div></div>
-        <p>Igual que la cotización: aceptar y firmar, o rechazar. Queda la fecha y la hora.</p>
-      </article>
-      <article class="pg-card">
-        <div class="pg-doc"><div><strong>Recibo</strong><span>#número</span></div><i style="width: 70%"></i><i style="width: 55%"></i><hr><div><i style="width: 30%"></i><strong>Total</strong></div></div>
-        <p>Ve que el pago llegó y lo guarda para sus cuentas.</p>
-      </article>
-    </div>
-    <p class="pg-note">En todos: contraseña opcional y archivos adjuntos. Cuando lo abres tú desde Desktop no cuenta como visita del cliente.</p>
-  </section>
-
-  <section class="pg-card" style="--i:2">
-    <h2>Cómo llega al cliente</h2>
-    <ol class="pg-steps">
-      <li>Lo haces en Desktop o en la app.</li>
-      <li>Copias el enlace y se lo mandas.</li>
-      <li>El cliente lo abre en schwarckdev.com.</li>
-      <li>Ves en Desktop si lo abrió, lo aceptó o lo pagó.</li>
-    </ol>
-  </section>
-
-  <section class="pg-flow" style="--i:3">
-    <div class="pg-title"><h2>Dónde se trabaja ahora</h2></div>
-    <div class="pg-grid" style="--min: 280px">
-      <article class="pg-card">
-        <h3>Schwarck Desktop</h3>
-        <p>Todo el negocio en Windows: clientes, cobros, proyectos, tareas, horas, gastos y marketing.</p>
-      </article>
-      <a class="pg-card" href="/apps/#studio/play">
-        <h3>Schwarck Studio en el teléfono</h3>
-        <p>El modo estudio: lo del día, cobros, gastos, horas y el portal de cada cliente.</p>
-      </a>
-      <article class="pg-card">
-        <h3>Conector para IA</h3>
-        <p>Para que otra IA lea y apunte cosas en tu negocio, con permisos por conexión. Se activa en Desktop, en Mi negocio › Conexiones.</p>
-      </article>
-    </div>
-  </section>
-
-  <p class="pg-banner is-plain" style="--i:4">El negocio en la web está apagado: esta dirección ya no abre la app de antes. Si la tenías instalada en el ordenador o en el teléfono, puedes desinstalarla.</p>
-</main>
-
-<script type="module" src="/src/panel-page.js"></script>
-<script type="module" src="/src/panel-motion.js"></script>
+<body>
+  <div id="root"></div>
+  <noscript>El panel necesita JavaScript.</noscript>
+  <script type="module" src="/src/ui/panel/main.jsx"></script>
 </body>
 </html>

@@ -2,105 +2,19 @@
 <html lang="es">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sitio web | Schwarck</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Sitio web | Panel Schwarck</title>
   <meta name="robots" content="noindex, nofollow">
-  <meta name="theme-color" content="#f1f2f3" data-light="#f1f2f3" data-dark="#000000">
-  <script>try{var t=localStorage.getItem('theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+  <meta name="theme-color" content="#f1f2f3">
+  <script>try{var t=localStorage.getItem('heroui-theme')||'system';if(t==='system')t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t);document.documentElement.classList.add(t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.content=t==='dark'?'#000000':'#f1f2f3'}catch(e){}</script>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="/src/studio.css">
-  <link rel="stylesheet" href="/src/admin.css">
-  <link rel="stylesheet" href="/src/panel.css">
-  <link rel="stylesheet" href="/src/panel-pages.css">
 </head>
-<body class="pn" data-panel="sitio">
-
-<main class="wrap pg">
-  <noscript><p class="adm-note">El panel necesita JavaScript.</p></noscript>
-
-  <section data-view="loading"><p class="adm-note">Cargando…</p></section>
-
-  <section class="adm-card" data-view="setup" hidden>
-    <h1>Falta un paso</h1>
-    <p data-setup-why></p>
-    <ol>
-      <li>Entra en Cloudflare y abre <b>Workers y Pages › webschwarckdev › Settings › Variables and Secrets</b>.</li>
-      <li>Añade un secreto llamado <code>ADMIN_PASSWORD</code> con una contraseña de al menos 10 caracteres.</li>
-      <li>Guarda, espera unos segundos y recarga esta página.</li>
-    </ol>
-  </section>
-
-  <form class="adm-card adm-login" data-view="login" hidden>
-    <h1>Entrar al panel</h1>
-    <label class="adm-field"><span>Contraseña</span>
-      <input type="password" name="password" autocomplete="current-password" required>
-    </label>
-    <button class="btn dark" type="submit">Entrar</button>
-    <p class="adm-msg" role="status" data-login-msg></p>
-  </form>
-
-  <div class="pg-flow" data-view="panel" hidden>
-    <section class="pg-head">
-      <div>
-        <h1>Sitio web</h1>
-        <p class="pg-lead">Lo público de schwarckdev.com que no es de una app. La página de cada app se configura en <a href="/apps/">Apps</a>.</p>
-      </div>
-    </section>
-
-    <section class="pg-card">
-      <div class="pg-title">
-        <h2>Perfil público</h2>
-        <p>Tu foto en la portada, junto a tu nombre, tu papel en el estudio y tus datos de contacto. Es lo que revisa Payoneer. Tarda hasta cinco minutos en verse. <a href="/#fundador" target="_blank" rel="noopener">Ver en la portada</a></p>
-      </div>
-
-    <div class="pf" data-drop>
-      <div class="pf-shots">
-        <figure class="pf-shot is-tall">
-          <div class="pf-frame" data-frame><span class="pf-initials" aria-hidden="true">AS</span></div>
-          <figcaption>En el ordenador</figcaption>
-        </figure>
-        <figure class="pf-shot is-square">
-          <div class="pf-frame" data-frame><span class="pf-initials" aria-hidden="true">AS</span></div>
-          <figcaption>En el teléfono</figcaption>
-        </figure>
-      </div>
-      <div class="pf-side">
-        <h2>Tu foto</h2>
-        <p class="adm-hint">JPG, PNG o WebP. Mejor vertical y con la cara en la parte de arriba: en el teléfono se recorta en cuadrado. Puedes soltarla aquí; antes de subirla se reduce sola.</p>
-        <div class="adm-actions">
-          <button class="btn dark pill" type="button" data-pick>Subir foto</button>
-          <button class="btn soft pill pf-remove" type="button" data-remove hidden>Quitar foto</button>
-        </div>
-        <input type="file" accept="image/jpeg,image/png,image/webp,image/*" hidden data-file>
-        <p class="adm-msg" role="status" data-msg></p>
-        <p class="pf-meta" data-meta></p>
-      </div>
-    </div>
-    </section>
-
-    <div class="pg-grid" style="--min: 320px">
-      <section class="pg-card">
-        <h2>Páginas</h2>
-        <div class="pg-rows">
-          <a class="pg-row" href="/" target="_blank" rel="noopener"><div><b>Portada</b><small>schwarckdev.com</small></div></a>
-          <a class="pg-row" href="/apps/#cerofiao/pagina"><div><b>CeroFiao</b><small>Se configura en Apps</small></div></a>
-          <a class="pg-row" href="/apps/#studio/pagina"><div><b>Schwarck Studio</b><small>Se configura en Apps</small></div></a>
-          <a class="pg-row" href="/apps/#lion/pagina"><div><b>Lion Fitness</b><small>Se configura en Apps</small></div></a>
-        </div>
-      </section>
-      <section class="pg-card">
-        <h2>Para desarrollo</h2>
-        <p>Los componentes HeroUI de la web, para revisar estilos. Nadie más los ve.</p>
-        <div class="pg-chips"><a class="btn soft" href="/admin/ui/">Abrir componentes</a></div>
-      </section>
-    </div>
-  </div>
-</main>
-
-<script type="module" src="/src/perfil.js"></script>
-<script type="module" src="/src/panel-motion.js"></script>
+<body>
+  <div id="root"></div>
+  <noscript>El panel necesita JavaScript.</noscript>
+  <script type="module" src="/src/ui/panel/main.jsx"></script>
 </body>
 </html>

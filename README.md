@@ -12,10 +12,10 @@ Cada `git push` a `main` se publica solo en Cloudflare.
 | `/cerofiao/` | `cerofiao/index.html` | La app, con novedades y reseñas |
 | `/cerofiao/privacidad/` | `cerofiao/privacidad/index.html` | Política de privacidad (la URL que pide Play Console) |
 | `/lionfitness/` | `lionfitness/index.html` | Marcador |
-| `/admin/` | `admin/index.html` | Panel › Inicio: las apps con su estado y «Lo que te toca» (se llega desde el icono de la barra de la portada) |
-| `/admin/negocio/` | `admin/negocio/index.html` | Panel › Negocio: los documentos en línea y dónde se trabaja ahora. El negocio en la web está apagado desde el 16 de diciembre de 2026 |
+| `/admin/` | `admin/index.html` | Panel › Inicio: cifras, las apps con su estado, lo que toca y lo último (se llega desde el icono de la barra de la portada) |
+| `/admin/negocio/` | `admin/negocio/index.html` | Panel › Negocio: cómo recibe el cliente cada documento, con ejemplos en vivo. El negocio en la web está apagado desde el 16 de diciembre de 2026 |
 | `/admin/sitio/` | `admin/sitio/index.html` | Panel › Sitio web: la foto del titular que sale en la portada (`/#fundador`) y las páginas (`/admin/perfil/` redirige aquí) |
-| `/apps/#<app>/<parte>` | `apps/index.html` | Panel › Apps: CeroFiao, Schwarck Studio y Lion Fitness, con siete partes cada una (Google Play, Versiones y APK, Novedades, Reseñas, Gráficos para Play, Página pública y Datos) |
+| `/apps/#<app>/<parte>` | `apps/index.html` | Panel › Apps: CeroFiao, Schwarck Studio, Lion Fitness y las que crees, cada una con sus partes (Google Play, Versiones y APK, Novedades, Reseñas, Gráficos, Página pública y Datos) |
 | `/apps/tienda/?app=<app>` | `apps/tienda/index.html` | Estudio de gráficos: las imágenes de la ficha de Google Play y de Instagram, para cualquier app del panel |
 | `/portal/` | `portal/index.html` | Página de Schwarck Studio, para descargar la app de los clientes (`/cliente/`, el portal antiguo, redirige aquí) |
 | `/cliente-nuevo/` | `cliente-nuevo/index.html` | El portal web, en pausa: un aviso que lleva a descargar la app. Su código sigue en `src/ui/portal/` |
@@ -182,11 +182,11 @@ La documentación de la versión instalada está en `node_modules/@heroui/react/
 
 ## El panel
 
-`/admin/` es la entrada: cuatro tarjetas que llevan a Negocio, al portal de clientes (la app, en modo estudio), a Mis apps y a la demostración del modo estudio. Se llega desde el icono de cuadrícula de la barra de la portada (y desde «Panel» en su menú del teléfono y en el pie). Cada sección pide la contraseña del panel por su cuenta; la entrada solo dice si la sesión sigue abierta.
+`/admin/` es la entrada, con cuatro secciones: Inicio, Apps, Negocio y Sitio web. Se llega desde el icono de cuadrícula de la barra de la portada (y desde «Panel» en su menú del teléfono y en el pie). Pide la contraseña una vez para todas.
 
-### Mis apps
+### Apps › CeroFiao
 
-Está en `/apps/` (antes era `/admin/`). Sirve para:
+Está en `/apps/#cerofiao/…`. Sirve para:
 
 - **Novedades**: añadir, editar, ordenar, ocultar o borrar versiones. La primera de la lista sale abierta en la página.
 - **Reseñas**: aprobar, rechazar o borrar lo que envía la gente. Nada se publica sin aprobarlo.
@@ -197,7 +197,14 @@ Está en `/apps/` (antes era `/admin/`). Sirve para:
   - Cada texto se puede cambiar; vacío, dice lo de su estado. Debajo se ve cómo quedan.
   - Se guarda en KV (`cerofiao:download`), la página lo pide a `/api/download` y lo recuerda en el navegador para no parpadear la próxima vez (`src/cf-download.js`). Sin JavaScript se ven los textos de «Próximamente».
 
-Todo el panel (`/admin/`, `/admin/negocio/`, `/apps/` y `/apps/tienda/`) lleva el sistema de diseño de la app CeroFiao: los tokens de `core-designsystem` (fondo gris claro o negro puro, superficies blancas o `#17171A` con borde de 1 px, el cian `#00B8D4`/`#00E5FF`), botones en píldora, chips y segmentos con la opción activa en negro (blanco en oscuro), Anton en las cifras, campos rellenos como en el kit de HeroUI de CeroFiao y la navegación en una cápsula de cristal. Las barras de desplazamiento son una píldora fina, los desplegables abren una lista con ese mismo estilo (en Chrome y Edge; en el resto, la del sistema), la pieza activa de pestañas y segmentos se desliza de una opción a otra (`src/panel-motion.js`) y el cambio de página es una transición suave. Vive en `src/panel.css`, que se carga la última solo en esas páginas y traduce a esos valores los tokens que ya usan sus estilos: la web pública y la página que abre el cliente no cambian. La letra es One UI Sans si está instalada en el equipo; si no, Inter.
+El panel es una sola aplicación de React con HeroUI (`src/ui/panel/`): `/admin/`, `/apps/`, `/admin/negocio/` y `/admin/sitio/` cargan el mismo `main.jsx` y pasar de una a otra no recarga; la pantalla sale hacia un lado y entra del otro (`rutas.jsx`). Los datos se piden una vez al entrar (`datos.jsx`). Los colores y la letra son los del tema `src/ui/theme.css`, los mismos de CeroFiao, en claro y en oscuro.
+
+- **Inicio** (`Inicio.jsx`): cifras, el estado de cada app, lo que toca y lo último.
+- **Apps** (`Apps.jsx` y `App*.jsx`): cada app enseña solo las partes que tiene. «Nueva app» crea otra con su icono, su color y sus datos; se guarda en KV (`apps:custom`) y ya sale en la ficha y en los gráficos.
+- **Negocio** (`Negocio.jsx`): los cuatro documentos en línea con un ejemplo de verdad (`/documento/#ejemplo-factura`, datos inventados en `src/documento-ejemplos.js`) y si el servicio responde.
+- **Sitio web** (`Sitio.jsx`): la foto de la portada y cómo responde cada página.
+
+`src/panel.css`, `src/admin.css` y `src/panel-pages.css` ya solo visten la página en pausa `/cliente-nuevo/`.
 
 ### Ponerle contraseña (una sola vez)
 

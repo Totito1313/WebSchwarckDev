@@ -2,124 +2,19 @@
 <html lang="es">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Apps | Schwarck</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Apps | Panel Schwarck</title>
   <meta name="robots" content="noindex, nofollow">
-  <meta name="theme-color" content="#f1f2f3" data-light="#f1f2f3" data-dark="#000000">
-  <script>try{var t=localStorage.getItem('theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+  <meta name="theme-color" content="#f1f2f3">
+  <script>try{var t=localStorage.getItem('heroui-theme')||'system';if(t==='system')t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t);document.documentElement.classList.add(t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.content=t==='dark'?'#000000':'#f1f2f3'}catch(e){}</script>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="/src/studio.css">
-  <link rel="stylesheet" href="/src/admin.css">
-  <link rel="stylesheet" href="/src/panel.css">
-  <link rel="stylesheet" href="/src/panel-pages.css">
 </head>
-<body class="pn" data-panel="apps">
-
-<main class="wrap pg">
-  <noscript><p class="adm-note">El panel necesita JavaScript.</p></noscript>
-
-  <section data-view="loading"><p class="adm-note">Cargando…</p></section>
-
-  <section class="adm-card" data-view="setup" hidden>
-    <h1>Falta un paso</h1>
-    <p data-setup-why></p>
-    <ol>
-      <li>Entra en Cloudflare y abre <b>Workers y Pages › webschwarckdev › Settings › Variables and Secrets</b>.</li>
-      <li>Añade un secreto llamado <code>ADMIN_PASSWORD</code> con una contraseña de al menos 10 caracteres.</li>
-      <li>Guarda, espera unos segundos y recarga esta página.</li>
-    </ol>
-    <p>Los <a href="/apps/tienda/">gráficos para Google Play</a> no necesitan contraseña: ya puedes usarlos.</p>
-  </section>
-
-  <form class="adm-card adm-login" data-view="login" hidden>
-    <h1>Entrar al panel</h1>
-    <label class="adm-field"><span>Contraseña</span>
-      <input type="password" name="password" autocomplete="current-password" required>
-    </label>
-    <button class="btn dark" type="submit">Entrar</button>
-    <p class="adm-msg" role="status" data-login-msg></p>
-  </form>
-
-  <div class="pg-flow" data-view="panel" hidden>
-    <section class="pg-head">
-      <div>
-        <h1>Apps</h1>
-        <p class="pg-lead">Elige la app y lo que quieres ver de ella.</p>
-      </div>
-      <div class="pg-apps" role="group" aria-label="App">
-        <button type="button" data-app="cerofiao" aria-pressed="false"><img class="pg-ico" data-app="cerofiao" src="/img/cerofiao/icon.webp" alt=""><span>CeroFiao</span></button>
-        <button type="button" data-app="studio" aria-pressed="true"><img class="pg-ico" data-app="studio" src="/cliente/icon-192.png" alt=""><span>Schwarck Studio</span></button>
-        <button type="button" data-app="lion" aria-pressed="false"><img class="pg-ico" data-app="lion" src="/img/lionfitness/logo.webp" alt=""><span>Lion Fitness</span></button>
-      </div>
-    </section>
-
-    <section class="pg-card pg-hero" data-hero></section>
-
-    <div class="pg-bar">
-      <div class="adm-tabs" role="tablist" aria-label="Partes de la app">
-        <button type="button" role="tab" data-tab="play" aria-selected="true">Google Play</button>
-        <button type="button" role="tab" data-tab="apk" aria-selected="false">Versiones y APK</button>
-        <button type="button" role="tab" data-tab="novedades" aria-selected="false">Novedades</button>
-        <button type="button" role="tab" data-tab="resenas" aria-selected="false">Reseñas <span class="adm-badge" data-pending hidden></span></button>
-        <button type="button" role="tab" data-tab="graficos" aria-selected="false">Gráficos para Play</button>
-        <button type="button" role="tab" data-tab="pagina" aria-selected="false">Página pública</button>
-        <button type="button" role="tab" data-tab="datos" aria-selected="false">Datos</button>
-      </div>
-      <div class="pg-tools">
-        <div data-tools="play" hidden><a class="btn soft" href="https://play.google.com/console" target="_blank" rel="noopener">Abrir Play Console</a></div>
-        <div data-tools="cerofiao-novedades" hidden>
-          <button class="btn soft" type="button" data-add>Añadir versión</button>
-          <button class="btn dark" type="button" data-save disabled>Guardar cambios</button>
-        </div>
-        <div data-tools="cerofiao-resenas" hidden>
-          <div class="adm-filter" role="group" aria-label="Filtrar reseñas">
-            <button type="button" data-filter="pending" aria-pressed="true">Pendientes <span data-count="pending">0</span></button>
-            <button type="button" data-filter="approved" aria-pressed="false">Aprobadas <span data-count="approved">0</span></button>
-            <button type="button" data-filter="rejected" aria-pressed="false">Rechazadas <span data-count="rejected">0</span></button>
-          </div>
-        </div>
-        <div data-tools="cerofiao-pagina" hidden><button class="btn dark" type="button" data-dl-save disabled>Guardar cambios</button></div>
-        <div data-tools="studio-apk" hidden>
-          <a class="btn soft" href="/api/portal-app/version" target="_blank" rel="noopener">Ver lo que lee la app</a>
-          <button class="btn dark" type="button" data-pa-save disabled>Publicar versión</button>
-        </div>
-        <div data-tools="graficos" hidden><a class="btn dark" href="/apps/tienda/" data-graphics-link>Abrir el estudio de gráficos</a></div>
-        <div data-tools="pagina" hidden><a class="btn soft" href="/" target="_blank" rel="noopener" data-page-link>Abrir la página</a></div>
-      </div>
-    </div>
-
-    <p class="pg-banner" data-banner hidden></p>
-
-    <div class="pg-flow" data-gen></div>
-
-    <!-- Editores de siempre (src/admin.js): cada uno sale en su app y su pestaña -->
-    <section class="pg-flow" data-pane="cerofiao-novedades" hidden>
-      <p class="pg-note">La primera de la lista es la que sale abierta en la página. Los cambios tardan hasta dos minutos en verse. <a href="/cerofiao/#novedades" target="_blank" rel="noopener">Ver en la página</a></p>
-      <p class="adm-msg" role="status" data-save-msg></p>
-      <div class="adm-list" data-entries></div>
-    </section>
-    <section class="pg-flow" data-pane="cerofiao-resenas" hidden>
-      <p class="pg-note">Solo las aprobadas se ven en la página. Las pendientes caducan a los 60 días y las rechazadas a los 30. <a href="/cerofiao/#resenas" target="_blank" rel="noopener">Ver en la página</a></p>
-      <p class="adm-msg" role="status" data-review-msg></p>
-      <div class="adm-list" data-reviews></div>
-    </section>
-    <section class="pg-flow" data-pane="cerofiao-pagina" hidden>
-      <div class="pg-title"><h2>Botón de descarga</h2><p>El de arriba, el de la barra y el del cierre. Se ve en menos de un minuto.</p></div>
-      <p class="adm-msg" role="status" data-dl-msg></p>
-      <div class="adm-dl" data-dl></div>
-    </section>
-    <section class="pg-flow" data-pane="studio-apk" hidden>
-      <p class="pg-note">Al abrir la app instalada por APK, comprueba esta versión y ofrece descargarla e instalarla sola. A Google Play se sube la edición play (.aab), nunca esta APK.</p>
-      <p class="adm-msg" role="status" data-pa-msg></p>
-      <div class="adm-dl" data-pa></div>
-    </section>
-  </div>
-</main>
-
-<script type="module" src="/src/apps-panel.js"></script>
-<script type="module" src="/src/panel-motion.js"></script>
+<body>
+  <div id="root"></div>
+  <noscript>El panel necesita JavaScript.</noscript>
+  <script type="module" src="/src/ui/panel/main.jsx"></script>
 </body>
 </html>

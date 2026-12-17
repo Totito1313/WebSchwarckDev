@@ -29,17 +29,11 @@ export const APPS = [
     page: '/portal/',
     privacy: '/portal/privacidad/',
     deletion: '/portal/privacidad/#eliminar-cuenta',
-    // La primera serie, hecha con el estudio de gráficos (public/img/studio/play/).
-    shots: [
-      ['01-inicio', 'Inicio del cliente'],
-      ['02-marketing', 'Calendario de marketing'],
-      ['03-pieza', 'Pieza para aprobar'],
-      ['04-resultados', 'Resultados del mes'],
-      ['05-peticiones', 'Peticiones'],
-      ['06-documentos', 'Facturas y documentos'],
-      ['07-cronologia', 'Cronología'],
-      ['08-estudio', 'Modo estudio'],
-    ],
+    // Una ficha ya hecha con el estudio de gráficos: el panel la pone con un botón.
+    ready: {
+      feature: '/img/studio/play/00-grafico-de-funciones.jpg',
+      shots: ['01-inicio', '02-marketing', '03-pieza', '04-resultados', '05-peticiones', '06-documentos', '07-cronologia', '08-estudio'].map((n) => `/img/studio/play/${n}.jpg`),
+    },
     texts: [
       ['Nombre', 30, 'Schwarck · Mi proyecto'],
       ['Descripción breve', 80, 'Sigue tu proyecto, aprueba contenido y envía material a Schwarck Developer.'],

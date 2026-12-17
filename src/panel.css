@@ -498,7 +498,7 @@ body.ng .pg-side-new { flex: none; min-height: 32px; padding-inline: 12px; font-
 }
 
 /* Pestañas y segmentos: la pieza activa se desliza de una opción a otra
-   (la mueve src/panel-motion.js; sin JavaScript se ve la opción marcada). */
+   (en reposo se ve la opción marcada). */
 .has-slide { position: relative; isolation: isolate; }
 .slide-thumb {
   position: absolute;

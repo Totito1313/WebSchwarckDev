@@ -2,75 +2,19 @@
 <html lang="es">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Panel | Schwarck</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Panel Schwarck</title>
   <meta name="robots" content="noindex, nofollow">
-  <meta name="theme-color" content="#f1f2f3" data-light="#f1f2f3" data-dark="#000000">
-  <script>try{var t=localStorage.getItem('theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
+  <meta name="theme-color" content="#f1f2f3">
+  <script>try{var t=localStorage.getItem('heroui-theme')||'system';if(t==='system')t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t);document.documentElement.classList.add(t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.content=t==='dark'?'#000000':'#f1f2f3'}catch(e){}</script>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="/src/studio.css">
-  <link rel="stylesheet" href="/src/admin.css">
-  <link rel="stylesheet" href="/src/panel.css">
-  <link rel="stylesheet" href="/src/hub.css">
-  <link rel="stylesheet" href="/src/panel-pages.css">
 </head>
-<body class="pn" data-panel="inicio">
-
-<main class="wrap pg">
-  <section class="pg-head" style="--i:0">
-    <div>
-      <p class="hub-kicker"><i data-session></i><span data-session-text>Panel del estudio</span></p>
-      <h1><span data-greet>Hola</span>, Schwarck</h1>
-      <p class="pg-lead">Elige qué abrir: tus apps, lo que queda del negocio en la web y el sitio público.</p>
-    </div>
-  </section>
-
-  <section class="pg-section" style="--i:1">
-    <div class="pg-title">
-      <h2>Apps</h2>
-      <a class="pg-more" href="/apps/">Abrir Apps</a>
-    </div>
-  </section>
-  <div class="pg-grid" style="--min: 300px; --i:2" data-apps></div>
-
-  <div class="pg-grid" style="--min: 340px; --i:3">
-    <a class="pg-card" href="/admin/negocio/">
-      <h2>Negocio</h2>
-      <p>Se trabaja en Schwarck Desktop y en la app del teléfono. En la web solo quedan los documentos que abre el cliente con su enlace.</p>
-      <div class="pg-chips">
-        <span class="pg-chip" data-tone="ok">Facturas en línea</span>
-        <span class="pg-chip" data-tone="ok">Cotizaciones en línea</span>
-        <span class="pg-chip" data-tone="ok">Propuestas en línea</span>
-      </div>
-    </a>
-    <a class="pg-card" href="/admin/sitio/">
-      <h2>Sitio web</h2>
-      <p>Tu foto en la portada y la portada misma. La página de cada app se configura dentro de Apps.</p>
-      <div class="pg-chips"><span class="pg-chip" data-photo>Foto de perfil</span></div>
-    </a>
-  </div>
-
-  <section class="pg-card" style="--i:4">
-    <div class="pg-title">
-      <h2>Lo que te toca</h2>
-      <p>De todas las apps, lo más urgente primero</p>
-    </div>
-    <div class="pg-rows" data-todo><p class="pg-note">Cargando…</p></div>
-    <form class="adm-login" data-login hidden>
-      <p>Entra para ver lo pendiente de cada app.</p>
-      <label class="adm-field"><span>Contraseña del panel</span>
-        <input type="password" name="password" autocomplete="current-password" required>
-      </label>
-      <button class="btn dark" type="submit">Entrar</button>
-      <p class="adm-msg" role="status" data-login-msg></p>
-    </form>
-  </section>
-</main>
-
-<script type="module" src="/src/hub.js"></script>
-<script type="module" src="/src/panel-motion.js"></script>
+<body>
+  <div id="root"></div>
+  <noscript>El panel necesita JavaScript.</noscript>
+  <script type="module" src="/src/ui/panel/main.jsx"></script>
 </body>
 </html>

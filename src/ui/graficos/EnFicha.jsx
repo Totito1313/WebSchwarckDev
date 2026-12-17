@@ -6,7 +6,7 @@ import { ArrowDownToLine, LogoGooglePlay, TrashBin } from '@gravity-ui/icons';
 import { Button, Modal, Skeleton, toast } from '@heroui/react';
 import { saveBlob, zip } from '../../store-export.js';
 import { Empty } from '../kit/parts.jsx';
-import { loadMedia, mediaUrl, removeMedia } from './ficha.js';
+import { assignReady, loadMedia, mediaUrl, removeMedia } from './ficha.js';
 import './ficha.css';
 
 const slotName = (slot) => (slot === 'feature' ? 'Gráfico de funciones' : `Captura ${slot.slice(5)}`);
@@ -27,7 +27,27 @@ export function EnFicha({ app, hint = 'Abre un diseño y pulsa «Usar en la fich
 
   if (!media) return <Skeleton className="h-44 rounded-3xl" />;
   const slots = Object.keys(media).sort((a, b) => (a === 'feature' ? -1 : b === 'feature' ? 1 : a.localeCompare(b)));
-  if (!slots.length) return <Empty icon={LogoGooglePlay} title="La ficha todavía no tiene imágenes" text={hint} />;
+  if (!slots.length) {
+    const put = async () => {
+      setBusy(true);
+      try {
+        setMedia(await assignReady(app));
+        toast.success('La ficha ya tiene su gráfico y sus capturas');
+      } catch (err) {
+        toast.danger(err.message);
+      } finally {
+        setBusy(false);
+      }
+    };
+    return (
+      <Empty
+        icon={LogoGooglePlay}
+        title="La ficha todavía no tiene imágenes"
+        text={app.ready ? `Hay un gráfico y ${app.ready.shots.length} capturas ya hechos. Ponlos con un toque o haz los tuyos en Gráficos.` : hint}
+        action={app.ready && <Button size="sm" isPending={busy} onPress={put}>Poner las que ya están hechas</Button>}
+      />
+    );
+  }
 
   const download = async () => {
     setBusy(true);

@@ -38,20 +38,37 @@ async function markStep(app, step) {
 
 /**
  * Pone estas imágenes en la ficha: las capturas sustituyen a todas las que hubiera y
- * el gráfico, al anterior. `onStep(hechas, total)` para la barra de progreso.
+ * el gráfico, al anterior. `onStep(hechas, total)` para la barra de progreso. Devuelve
+ * cómo queda la ficha con lo que se acaba de subir (el listado del servidor tarda).
  */
 export async function assign(app, kind, blobs, onStep) {
+  let media = await loadMedia(app);
   if (kind === 'feature') {
-    await putMedia(app, 'feature', blobs[0]);
+    media = { ...media, ...(await putMedia(app, 'feature', blobs[0])) };
     onStep?.(1, 1);
     await markStep(app, 'grafico');
-    return;
+    return media;
   }
   for (const [i, blob] of blobs.entries()) {
-    await putMedia(app, `shot-${i + 1}`, blob);
+    media = { ...media, ...(await putMedia(app, `shot-${i + 1}`, blob)) };
     onStep?.(i + 1, blobs.length);
   }
-  const media = await loadMedia(app);
-  for (let i = blobs.length + 1; i <= 8; i++) if (media[`shot-${i}`]) await removeMedia(app, `shot-${i}`);
+  for (let i = blobs.length + 1; i <= 8; i++) {
+    if (!media[`shot-${i}`]) continue;
+    await removeMedia(app, `shot-${i}`);
+    delete media[`shot-${i}`];
+  }
   if (blobs.length >= 2) await markStep(app, 'capturas');
+  return media;
+}
+
+/** Pone en la ficha las imágenes que ya vienen hechas con la app (apps-data.js › ready). */
+export async function assignReady(app) {
+  const blobs = await Promise.all([app.ready.feature, ...app.ready.shots].map(async (url) => {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('No se pudo leer una de las imágenes.');
+    return res.blob();
+  }));
+  const first = await assign(app.id, 'feature', blobs.slice(0, 1));
+  return { ...first, ...(await assign(app.id, 'shots', blobs.slice(1))) };
 }
