@@ -1,14 +1,14 @@
 {
-  "versionCode": 3,
-  "versionName": "1.2.0",
+  "versionCode": 4,
+  "versionName": "1.2.1",
   "minVersionCode": 1,
   "required": false,
   "apkUrl": "",
-  "sha256": "93c9ddb7bae8438a4ec5b5458afc42bdbd59058d43d55eb618071e3e20adb54c",
-  "sizeBytes": 61427510,
+  "sha256": "79b7aa89197ae6a0a2c89846a431fd9e01996e0df0eb7c82358153c9a3f449d9",
+  "sizeBytes": 61444438,
   "playUrl": "https://play.google.com/store/apps/details?id=com.schwarckdev.portal",
   "notes": [
-    "Avisos en el teléfono, también con la app cerrada, y recordatorio de reuniones.",
+    "Avisos al instante, también con la app cerrada, y recordatorio de reuniones.",
     "Comparte publicaciones, carruseles y resultados como imagen.",
     "Propón publicaciones con tus fotos y vídeos."
   ],

@@ -42,7 +42,7 @@ Sin esta configuración todo funciona igual, pero los avisos tardan 15 minutos o
 
 ## Estado
 
-- 17 de diciembre de 2026: tabla `portal_devices` creada y función `portal` desplegada (versión 8). Falta el proyecto de Firebase y su secreto. Mientras tanto no cambia nada para nadie.
+- 17 de diciembre de 2026: tabla `portal_devices` creada y función `portal` desplegada (versión 8), proyecto de Firebase `schwarck-studio` creado y secreto puesto. Probado de verdad en el emulador: con la app cerrada, un aviso del servidor llegó por Firebase y se vio en pantalla. Falta probarlo en un teléfono con una cuenta real.
 - Se puede saber si el servidor ya tiene el secreto: <https://zblcnysojrogwbflived.supabase.co/functions/v1/portal?action=vapid> debe decir `"phones":true`.
 
 ## Cómo está hecho
