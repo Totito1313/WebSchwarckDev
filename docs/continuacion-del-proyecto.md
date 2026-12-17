@@ -356,7 +356,7 @@ Las pruebas `round_trip_tests` de `sync.rs` montan un servidor de mentira que ca
 |---|---|---|
 | `negocio-mcp` | El conector MCP, con 86 herramientas para toda la app, cada parte en su archivo; cada conexión con sus permisos | 9 |
 | `negocio-api` | La API con llaves para otras aplicaciones | 2 |
-| `portal` | Cuentas, enlaces mágicos (`token_hash`) y avisos del portal de clientes | 7 |
+| `portal` | Cuentas, enlaces mágicos (`token_hash`) y avisos del portal de clientes, también a los teléfonos (`fcm.ts`) | 8. Lo desplegado es un `index.ts` de una línea que trae el código del repositorio en un commit fijo (`6472184`) |
 | `portal-mcp` | El conector para IA de cada portal | 4 |
 | `public-doc` | La página pública de cada documento | 3 |
 

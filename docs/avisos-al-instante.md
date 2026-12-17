@@ -40,6 +40,11 @@ Sin esta configuración todo funciona igual, pero los avisos tardan 15 minutos o
 2. Se compila: `npm run build:android-all`. Debe decir «Firebase: configurado, los avisos llegan al instante».
 3. En el teléfono, **Perfil › Notificaciones** debe decir «Llegan al momento, aunque la app esté cerrada». **Probar** manda un aviso que da la vuelta entera.
 
+## Estado
+
+- 17 de diciembre de 2026: tabla `portal_devices` creada y función `portal` desplegada (versión 8). Falta el proyecto de Firebase y su secreto. Mientras tanto no cambia nada para nadie.
+- Se puede saber si el servidor ya tiene el secreto: <https://zblcnysojrogwbflived.supabase.co/functions/v1/portal?action=vapid> debe decir `"phones":true`.
+
 ## Cómo está hecho
 
 | Pieza | Dónde |
