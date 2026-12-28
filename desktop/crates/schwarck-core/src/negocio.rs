@@ -626,7 +626,7 @@ pub const PNG_INLINE_MAX: usize = 250_000;
 pub const LIB_CATEGORIES: [&str; 6] = ["Términos", "Pagos", "Entrega", "Garantía", "Legal", "Otros"];
 
 /// `ROW_KEYS`: los campos de un elemento que van en una línea (los demás, en un párrafo).
-pub const ROW_KEYS: [&str; 4] = ["when", "name", "role", "title"];
+pub const ROW_KEYS: [&str; 8] = ["when", "name", "role", "title", "value", "label", "note", "caption"];
 
 /// `FIELD_LABEL[k] || k`.
 pub fn field_label(k: &str) -> &str {
@@ -638,6 +638,10 @@ pub fn field_label(k: &str) -> &str {
         "role" => "Cargo",
         "quote" => "Cita",
         "image" => "Imagen (enlace https://)",
+        "value" => "Cifra",
+        "label" => "Qué mide",
+        "note" => "Nota",
+        "caption" => "Pie de foto",
         _ => k,
     }
 }
@@ -650,6 +654,8 @@ pub fn item_keys(kind: &str) -> &'static [&'static str] {
         "team" => &["name", "role", "text"],
         "testimonials" => &["quote", "name", "role"],
         "work" => &["title", "text", "image"],
+        "numbers" => &["value", "label", "note"],
+        "gallery" => &["image", "caption"],
         _ => &["title", "text"],
     }
 }
@@ -695,9 +701,10 @@ impl LibItem {
             return items
                 .iter()
                 .map(|it| {
-                    let name = if s(it, "title").is_empty() { s(it, "name") } else { s(it, "title") };
-                    let text = if s(it, "text").is_empty() { s(it, "quote") } else { s(it, "text") };
-                    [s(it, "when"), name, text].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")
+                    let first = |keys: &[&str]| keys.iter().map(|k| s(it, k)).find(|x| !x.is_empty()).unwrap_or_default();
+                    let name = first(&["title", "name", "label", "caption"]);
+                    let text = first(&["text", "quote", "note"]);
+                    [first(&["when", "value"]), name, text].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")
                 })
                 .filter(|x| !x.is_empty())
                 .collect::<Vec<_>>()
@@ -975,6 +982,18 @@ mod tests {
         let uses = lib_uses([doc.as_object().unwrap()].into_iter());
         assert_eq!(library(&s).iter().find(|x| x.id == "a").unwrap().foot(&uses), "En 1 documento");
         assert_eq!(empty_item("team", "x".into())["role"], json!(""));
+        // Los campos de la biblioteca son los mismos que los del editor, en todos los bloques con lista.
+        for (kind, _) in crate::editor::BLOCK_KINDS {
+            let fields = crate::editor::item_fields(kind);
+            let mut want: Vec<&str> = fields.as_object().unwrap().keys().map(String::as_str).collect();
+            if want.is_empty() {
+                continue;
+            }
+            let mut keys = item_keys(kind).to_vec();
+            want.sort_unstable();
+            keys.sort_unstable();
+            assert_eq!(keys, want, "{kind}");
+        }
     }
 
     #[test]

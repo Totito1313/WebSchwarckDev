@@ -110,7 +110,7 @@ fn new_area(window: &mut Window, cx: &mut Context<SchwarckApp>, value: &str, row
 fn item_inputs(kind: &str, it: &Value, window: &mut Window, cx: &mut Context<SchwarckApp>) -> ItemInputs {
     let mut keys: Vec<&'static str> = ng::item_keys(kind).to_vec();
     // Un elemento guardado con campos de otro tipo: también se editan.
-    for k in ["when", "name", "role", "title", "quote", "text", "image"] {
+    for k in ["when", "value", "name", "label", "role", "title", "quote", "text", "note", "image", "caption"] {
         if it.get(k).is_some() && !keys.contains(&k) {
             keys.push(k);
         }
