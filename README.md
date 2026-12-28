@@ -12,6 +12,7 @@ Cada `git push` a `main` se publica solo en Cloudflare.
 | `/cerofiao/` | `cerofiao/index.html` | La app, con novedades y reseñas |
 | `/cerofiao/privacidad/` | `cerofiao/privacidad/index.html` | Política de privacidad (la URL que pide Play Console) |
 | `/lionfitness/` | `lionfitness/index.html` | Marcador |
+| `/lionfitness/privacidad/`, `/lionfitness/condiciones/`, `/lionfitness/borrar-cuenta/` | `lionfitness/<nombre>/index.html` | Lo que piden Play Console y la app, en español y con el inglés en `#en` |
 | `/admin/` | `admin/index.html` | Panel › Inicio: cifras, las apps con su estado, lo que toca y lo último (se llega desde el icono de la barra de la portada) |
 | `/admin/negocio/` | `admin/negocio/index.html` | Panel › Negocio: cómo recibe el cliente cada documento, con ejemplos en vivo. El negocio en la web está apagado desde el 16 de diciembre de 2026 |
 | `/admin/sitio/` | `admin/sitio/index.html` | Panel › Sitio web: la foto del titular que sale en la portada (`/#fundador`) y las páginas (`/admin/perfil/` redirige aquí) |
