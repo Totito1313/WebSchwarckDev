@@ -9,6 +9,7 @@
 // entretanto.
 
 import { crmId, has, json, list, norm, nowIso, reply, store, str, text } from './comun.ts';
+import { BLOCKS, BLOCK_PROPS, RICH, bloques } from './bloques.ts';
 import type { Conn, Ctx, Row, Tool } from './comun.ts';
 import { projectCode, taskKey } from './trabajo.ts';
 import type { Work } from './trabajo.ts';
@@ -21,6 +22,8 @@ const isWeb = (u: string) => /^https?:\/\//i.test(u.trim());
 const CALLOUT = '\u{1F4A1}';
 const EMOJI_START = /^(\p{Extended_Pictographic}\uFE0F?)\s+([\s\S]*)$/u;
 const cells = (line: string) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
+/** Dónde va un bloque nuevo de `bloques`: el primero es `{{nuevo:1}}`. */
+const FRESH = /^\s*\{\{nuevo:(\d{1,2})\}\}\s*$/;
 const KEEP = /^\s*\{\{bloque:([A-Za-z0-9_-]+)[^}]*\}\}\s*$/;
 
 /** Un título sin los `#` que algunos ponen también al final. */
@@ -31,7 +34,7 @@ function headingText(v: string): string {
 }
 
 /** `keep` da los bloques que se nombran con `{{bloque:…}}`. */
-export function mdToBlocks(md: string, keep: (id: string) => Row | null = () => null): Row[] {
+export function mdToBlocks(md: string, keep: (id: string) => Row | null = () => null, fresh: (n: number) => Row | null = () => null): Row[] {
   const lines = md.replace(/\r\n?/g, '\n').split('\n');
   const out: Row[] = [];
   let para: string[] = [];
@@ -53,6 +56,10 @@ export function mdToBlocks(md: string, keep: (id: string) => Row | null = () => 
     } else if ((m = KEEP.exec(line))) {
       flush();
       const b = keep(m[1]);
+      if (b) out.push(b);
+    } else if ((m = FRESH.exec(line))) {
+      flush();
+      const b = fresh(Number(m[1]));
       if (b) out.push(b);
     } else if ((m = /^(#{1,6})(\s.*)?$/.exec(line))) {
       flush();
@@ -104,7 +111,7 @@ export function mdToBlocks(md: string, keep: (id: string) => Row | null = () => 
 
 // ── Bloques → Markdown ──
 
-const KIND_NAME: Row = { image: 'imagen', file: 'PDF', video: 'vídeo', bookmark: 'enlace web', link: 'enlace', subpage: 'subpágina', toc: 'índice', table: 'tabla sin cabecera' };
+const KIND_NAME: Row = { image: 'imagen', file: 'PDF', video: 'vídeo', bookmark: 'enlace web', link: 'enlace', subpage: 'subpágina', toc: 'índice', table: 'tabla sin cabecera', ...Object.fromEntries(Object.entries(BLOCKS).filter(([, b]) => RICH.includes(b.kind)).map(([k, b]) => [b.kind, k])) };
 /** Lo que Markdown no puede llevar sin perderse: va como `{{bloque:…}}`. */
 const isKept = (b: Row) => !['p', 'h1', 'h2', 'h3', 'bullet', 'number', 'todo', 'quote', 'callout', 'code', 'divider', 'toggle', 'table'].includes(b.kind || 'p') || (b.kind === 'table' && b.header === false) || (b.kind === 'table' && !list(b.rows).length);
 
@@ -182,14 +189,37 @@ const PLACE_PROPS: Row = {
   espacio: { type: 'string', description: 'Su espacio: clave, nombre o id. Si no, el de su proyecto o el de su madre.' },
 };
 
+/** Los bloques que no salen de Markdown: los visuales de las propuestas y tres propios de las páginas. */
+const PAGE_KINDS: Row = { video: 'video', enlace_web: 'bookmark', indice: 'toc' };
+const PAGE_BLOCK: Row = {
+  type: 'object',
+  properties: {
+    ...Object.fromEntries(Object.entries(BLOCK_PROPS.properties).filter(([k]) => !['imagen', 'pie'].includes(k))),
+    tipo: { type: 'string', enum: [...Object.keys(BLOCKS).filter((k) => RICH.includes(BLOCKS[k].kind)), ...Object.keys(PAGE_KINDS)], description: 'Los visuales llevan elementos; video y enlace_web, enlace; indice, nada.' },
+    texto: { type: 'string', description: 'video y enlace_web: su pie o su título (máx. 300).' },
+    enlace: { type: 'string', description: 'video (YouTube, Vimeo o Loom) y enlace_web: https://…' },
+    bloque: { type: 'string', description: 'Al editar: el id del bloque que sustituye, sin moverlo de sitio.' },
+  },
+  required: ['tipo'],
+  additionalProperties: false,
+};
+const LOOK_PROPS: Row = {
+  icono: { type: 'string', description: 'Un emoji. Vacío lo quita.' },
+  resumen: { type: 'string', description: 'De qué va, en una línea (máx. 500).' },
+  portada: { type: 'string', description: 'El color de su portada, #rrggbb. Vacío la quita.' },
+  favorita: { type: 'boolean' },
+  fijada: { type: 'boolean', description: 'Fijada en el Inicio de la app.' },
+  bloques: { type: 'array', maxItems: 40, items: PAGE_BLOCK, description: 'Bloques que Markdown no lleva: cifras, galería, calendario… Cada uno va donde el texto diga {{nuevo:1}}, {{nuevo:2}}… (por su orden aquí); los que no se nombren, al final.' },
+};
+
 export const PAGINAS_TOOLS: Tool[] = [
   { name: 'ver_paginas', scopes: ['paginas:leer'], annotations: { readOnlyHint: true }, description: 'Las páginas del estudio (notas, guías, briefs, actas), en árbol. Se buscan por su título o su texto y se filtran por proyecto o cliente.', inputSchema: { type: 'object', properties: { buscar: { type: 'string' }, proyecto: { type: 'string' }, cliente: { type: 'string' } }, additionalProperties: false } },
-  { name: 'ver_pagina', scopes: ['paginas:leer'], annotations: { readOnlyHint: true }, description: 'Una página entera en Markdown, con su versión (hace falta para cambiarla), sus subpáginas y sus archivos. Las líneas {{bloque:…}} son imágenes, PDF, vídeos o enlaces: déjalas tal cual para conservarlos.', inputSchema: { type: 'object', properties: { pagina: PAGE_REF }, required: ['pagina'], additionalProperties: false } },
+  { name: 'ver_pagina', scopes: ['paginas:leer'], annotations: { readOnlyHint: true }, description: 'Una página entera en Markdown, con su versión (hace falta para cambiarla), sus subpáginas y sus archivos. Las líneas {{bloque:…}} son imágenes, PDF, vídeos, enlaces o bloques visuales (lo de dentro, en bloques_visuales): déjalas tal cual para conservarlos.', inputSchema: { type: 'object', properties: { pagina: PAGE_REF }, required: ['pagina'], additionalProperties: false } },
   {
     name: 'crear_pagina',
     scopes: ['paginas:escribir'],
     description: 'Crea una página con su contenido en Markdown o desde una plantilla. Puede colgar de otra y pertenecer a un proyecto o a un cliente. No repite una con el mismo título en el mismo sitio.',
-    inputSchema: { type: 'object', properties: { titulo: { type: 'string', description: 'Máx. 200. Si falta, el primer «# título» del contenido.' }, contenido: { type: 'string', description: MD }, plantilla: { type: 'string', enum: Object.keys(TEMPLATES), description: 'Con qué empieza, si no hay contenido.' }, ...PLACE_PROPS }, additionalProperties: false },
+    inputSchema: { type: 'object', properties: { titulo: { type: 'string', description: 'Máx. 200. Si falta, el primer «# título» del contenido.' }, contenido: { type: 'string', description: MD }, plantilla: { type: 'string', enum: Object.keys(TEMPLATES), description: 'Con qué empieza, si no hay contenido.' }, ...LOOK_PROPS, ...PLACE_PROPS }, additionalProperties: false },
   },
   {
     name: 'editar_pagina',
@@ -203,7 +233,7 @@ export const PAGINAS_TOOLS: Tool[] = [
           type: 'object',
           properties: {
             titulo: { type: 'string' }, contenido: { type: 'string', description: `El texto completo. ${MD}` }, version: { type: 'string', description: 'La «version» que dio ver_pagina. Obligatoria con contenido.' }, anadir: { type: 'string', description: 'Markdown para añadir al final.' },
-            quitar_bloques: { type: 'boolean', description: 'true si el contenido nuevo quita a propósito imágenes, archivos o enlaces que tenía.' }, favorita: { type: 'boolean' }, ...PLACE_PROPS,
+            quitar_bloques: { type: 'boolean', description: 'true si el contenido nuevo quita a propósito imágenes, archivos o enlaces que tenía.' }, ...LOOK_PROPS, ...PLACE_PROPS,
           },
           additionalProperties: false,
         },
@@ -224,6 +254,50 @@ const TOO_LONG = 'La página es demasiado larga: divídela en subpáginas.';
 export function paginas(ctx: Ctx) {
   const fail = ctx.fail;
   const { load, loadDocs, loadSpaces, push, upsert, remove, find, findSpace, changes, origin } = store(ctx);
+
+  const { toBlocks, blockView } = bloques(ctx);
+
+  /** Los bloques nuevos, como los guarda la página, y a cuál sustituye cada uno. */
+  async function freshBlocks(input: unknown, before: Row[]): Promise<{ b: Row; at: string }[]> {
+    if (input === undefined) return [];
+    if (!Array.isArray(input) || input.length > 40) throw fail('Los bloques son una lista de hasta 40.');
+    const known = before.flatMap((b) => list(b.items).map((it) => ({ image: it.image })));
+    const out: { b: Row; at: string }[] = [];
+    for (const [i, raw] of input.entries()) {
+      const { bloque: at = '', ...x }: Row = raw ?? {};
+      if (at && !before.some((b) => b.id === at)) throw fail(`Bloque ${i + 1}: la página no tiene ningún bloque «${at}».`);
+      let b: Row;
+      if (has(PAGE_KINDS, String(x.tipo))) {
+        const odd = Object.keys(x).filter((k) => !(x.tipo === 'indice' ? ['tipo'] : ['tipo', 'texto', 'enlace']).includes(k));
+        if (odd.length) throw fail(`Bloque ${i + 1} (${x.tipo}): no lleva ${odd.join(', ')}.`);
+        if (x.tipo !== 'indice' && !isWeb(str(x.enlace))) throw fail(`Bloque ${i + 1} (${x.tipo}): le falta su enlace https://…`);
+        b = block(PAGE_KINDS[x.tipo], text(x.texto, 300), x.tipo === 'indice' ? {} : { url: str(x.enlace).trim() });
+      } else {
+        if (!RICH.includes(BLOCKS[String(x.tipo)]?.kind)) throw fail(`Bloque ${i + 1}: el tipo tiene que ser uno de: ${PAGE_BLOCK.properties.tipo.enum.join(', ')}.`);
+        const [made] = await toBlocks([x], known, false).catch((e: Error) => {
+          throw fail(e.message.replace(/^Bloque 1/, `Bloque ${i + 1}`));
+        });
+        b = { ...made, text: '', checked: false };
+      }
+      out.push({ b: at ? { ...b, id: at } : b, at });
+    }
+    return out;
+  }
+  function look(c: Row, page: Row): Row {
+    const out: Row = { ...page };
+    if (has(c, 'icono')) {
+      out.icon = text(c.icono, 16);
+      if (out.icon && !/\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(out.icon)) throw fail('El icono de una página es un emoji.');
+    }
+    if (has(c, 'resumen')) out.summary = text(c.resumen, 500);
+    if (has(c, 'portada')) {
+      if (c.portada && !/^#[0-9a-fA-F]{6}$/.test(String(c.portada))) throw fail('La portada va como #0071bc.');
+      out.cover = c.portada ? { color: String(c.portada).toLowerCase() } : null;
+    }
+    if (has(c, 'favorita')) out.favorite = c.favorita === true;
+    if (has(c, 'fijada')) out.pinnedHome = c.fijada === true;
+    return out;
+  }
 
   const familyOf = (pages: Row[], p: Row): Row[] => {
     const out = [p];
@@ -306,21 +380,26 @@ export function paginas(ctx: Ctx) {
         const parent = pages.find((x) => x.id === p.parentId);
         return json({
           id: p.id, titulo: pageTitle(p), version: str(p.updatedAt), madre: parent ? pageTitle(parent) : null, subpaginas: pages.filter((x) => x.parentId === p.id).sort(byOrder).map((x) => ({ id: x.id, titulo: pageTitle(x) })),
-          proyecto: pr ? `${projectCode(pr)} · ${pr.name}` : null, cliente: customers.find((x) => x.id === p.customerId)?.name ?? null, espacio: spaces.find((x) => x.id === (pr?.spaceId || p.spaceId))?.key ?? null, favorita: p.favorite === true,
+          proyecto: pr ? `${projectCode(pr)} · ${pr.name}` : null, cliente: customers.find((x) => x.id === p.customerId)?.name ?? null, espacio: spaces.find((x) => x.id === (pr?.spaceId || p.spaceId))?.key ?? null, favorita: p.favorite === true, fijada: p.pinnedHome === true, icono: p.icon || null, resumen: p.summary || null, portada: p.cover?.color ?? null,
+          bloques_visuales: list(p.blocks).filter((b) => RICH.includes(b.kind)).map((b) => ({ bloque: b.id, ...blockView(b) })),
           contenido: blocksToMd(list(p.blocks), about), archivos: await Promise.all(files.map(async (b) => ({ bloque: b.id, tipo: KIND_NAME[b.kind], nombre: b.text || null, enlace: await ctx.signed(b.url) }))),
         });
       }
       case 'crear_pagina': {
         if (args.plantilla && !has(TEMPLATES, args.plantilla)) throw fail(`La plantilla tiene que ser: ${Object.keys(TEMPLATES).join(', ')}.`);
         const body = str(args.contenido);
-        const blocks = body.trim() ? mdToBlocks(body) : args.plantilla ? TEMPLATES[args.plantilla].blocks() : [];
+        const extra = await freshBlocks(args.bloques, []);
+        const placed = new Set<number>();
+        const fresh = (n: number) => (extra[n - 1] && !placed.has(n) ? (placed.add(n), extra[n - 1].b) : null);
+        const blocks = body.trim() ? mdToBlocks(body, undefined, fresh) : args.plantilla ? TEMPLATES[args.plantilla].blocks() : [];
         // El «# título» del principio es el título de la página, no un bloque más.
         const first = blocks[0]?.kind === 'h1' ? text(blocks[0].text, 200) : '';
         const title = text(args.titulo, 200) || first;
         if (first && norm(first) === norm(title)) blocks.shift();
         if (!title) throw fail('Le falta el título.');
+        blocks.push(...extra.filter((_, i) => !placed.has(i + 1)).map((x) => x.b));
         const now = nowIso();
-        const page = await place(args, { id: crmId('pag'), title, icon: args.plantilla && !body.trim() ? TEMPLATES[args.plantilla].icon : '', cover: null, parentId: '', customerId: '', projectId: '', favorite: false, order: Date.now(), blocks: blocks.length ? blocks : [block('p')], ...origin(conn), createdAt: now, updatedAt: now }, pages, true);
+        const page = look(args, await place(args, { id: crmId('pag'), title, icon: args.plantilla && !body.trim() ? TEMPLATES[args.plantilla].icon : '', cover: null, parentId: '', customerId: '', projectId: '', favorite: false, order: Date.now(), blocks: blocks.length ? blocks : [block('p')], ...origin(conn), createdAt: now, updatedAt: now }, pages, true));
         const dup = pages.find((x) => norm(x.title) === norm(title) && str(x.parentId) === page.parentId && str(x.projectId) === page.projectId && str(x.customerId) === page.customerId);
         if (dup) throw fail(`Ya hay una página «${pageTitle(dup)}» en ese sitio (id ${dup.id}): cámbiala con editar_pagina o ponle otro título.`);
         checkSize(page);
@@ -331,7 +410,10 @@ export function paginas(ctx: Ctx) {
         const c = changes(args);
         const prev = find(pages, args.pagina, 'página', ['title']);
         const before = list(prev.blocks);
-        let next = await place(c, prev, pages, false);
+        let next = look(c, await place(c, prev, pages, false));
+        const extra = await freshBlocks(c.bloques, before);
+        const placed = new Set<number>(extra.flatMap((x, i) => (x.at ? [i + 1] : [])));
+        const fresh = (n: number) => (extra[n - 1] && !placed.has(n) ? (placed.add(n), extra[n - 1].b) : null);
         const ops: Row[] = [];
         if (has(c, 'contenido')) {
           if (str(prev.updatedAt) && c.version !== prev.updatedAt) throw fail(c.version ? 'La página cambió desde que la leíste: vuelve a verla con ver_pagina y repite el cambio sobre lo nuevo.' : 'Para sustituir el contenido manda la «version» que da ver_pagina.');
@@ -341,7 +423,7 @@ export function paginas(ctx: Ctx) {
             if (!b || used.has(id)) return null;
             used.add(id);
             return b;
-          });
+          }, fresh);
           if (blocks[0]?.kind === 'h1' && norm(blocks[0].text) === norm(c.titulo ?? prev.title) && before[0]?.kind !== 'h1') blocks.shift();
           const lost = before.filter((b) => isKept(b) && !used.has(b.id));
           if (lost.length && c.quitar_bloques !== true) throw fail(`El contenido nuevo quita ${lost.length} bloques que tenía: ${lost.map((b) => `{{bloque:${b.id}}} (${KIND_NAME[b.kind] ?? b.kind})`).join(', ')}. Deja sus líneas donde van, o manda quitar_bloques = true si el dueño quiere quitarlos.`);
@@ -351,9 +433,13 @@ export function paginas(ctx: Ctx) {
         if (str(c.anadir).trim()) {
           // Una página en blanco tiene un párrafo vacío: lo añadido ocupa su sitio.
           const now = list(next.blocks).filter((b, i, all) => !(all.length === 1 && (b.kind || 'p') === 'p' && !str(b.text).trim()));
-          next.blocks = [...now, ...mdToBlocks(str(c.anadir))];
+          next.blocks = [...now, ...mdToBlocks(str(c.anadir), undefined, fresh)];
         }
-        if (has(c, 'favorita')) next.favorite = c.favorita === true;
+        if (extra.length) {
+          const swap = new Map(extra.filter((x) => x.at).map((x) => [x.at, x.b]));
+          if ([...swap.keys()].some((id) => !list(next.blocks).some((b) => b.id === id))) throw fail('El contenido nuevo quita un bloque que también quieres sustituir: deja su línea {{bloque:…}}.');
+          next.blocks = [...list(next.blocks).map((b) => swap.get(b.id) ?? b), ...extra.filter((_, i) => !placed.has(i + 1)).map((x) => x.b)];
+        }
         if (has(c, 'titulo')) {
           const title = text(c.titulo, 200);
           if (!title) throw fail('Le falta el título.');

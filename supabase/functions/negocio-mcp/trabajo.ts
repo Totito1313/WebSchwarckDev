@@ -8,7 +8,7 @@
 // - Facturar crea un borrador con lo pendiente y lo deja marcado: no se factura dos veces.
 // Nunca cambia horas que ya están en una factura, ni borra un proyecto con documentos emitidos.
 
-import { MAX_OPS, crmId, dateText, has, json, list, money, norm, nowIso, reply, round2, shortDate, store, str, text } from './comun.ts';
+import { MAX_OPS, addDays, crmId, dateText, has, json, list, money, norm, nowIso, reply, round2, shortDate, store, str, text, validDate } from './comun.ts';
 import type { Conn, Ctx, Row, Tool } from './comun.ts';
 import { billingProfileFor, docCustomerWith, docTotals, newDoc, snapshotCustomer } from './ventas.ts';
 
@@ -19,6 +19,10 @@ const PROJECT_LABEL: Row = { pending: 'Pendiente', active: 'En curso', paused: '
 export const TASK_STATUS: Row = { solicitud: 'request', por_hacer: 'todo', en_curso: 'doing', revision: 'review', hecho: 'done' };
 const TASK_LABEL: Row = { request: 'Solicitud', todo: 'Por hacer', doing: 'En curso', review: 'Revisión', done: 'Hecho' };
 export const PRIORITY: Row = { ninguna: '', baja: 'low', media: 'medium', alta: 'high' };
+/** Cada cuánto se repite una tarea (`RECURRENCE`) y cuándo se avisa al cliente (`NOTIFY_MODES`). */
+export const REPEAT: Row = { nunca: '', diaria: 'daily', semanal: 'weekly', quincenal: 'biweekly', mensual: 'monthly' };
+export const NOTICES: Row = { manual: '', al_completar: 'on_done', cada_cambio: 'on_status', resumen_diario: 'daily' };
+const keyOf = (map: Row, v: unknown) => Object.keys(map).find((k) => map[k] === str(v)) ?? Object.keys(map)[0];
 const PRIORITY_LABEL: Row = { low: 'Baja', medium: 'Media', high: 'Alta' };
 /** Cómo se lee una relación desde la tarea que la guarda y desde la otra (`RELATIONS`). */
 const RELATIONS: Record<string, [string, string]> = { blocks: ['Bloquea a', 'Bloqueada por'], related: ['Relacionada con', 'Relacionada con'], duplicate: ['Duplicado de', 'Tiene un duplicado'] };
@@ -202,6 +206,17 @@ export function isUnbilled(e: Row, w: Work): boolean {
 }
 const docName = (d: Row, w: Work) => (w.hideDocs ? 'una factura' : d.number || 'un borrador de factura');
 const projectCurrency = (p: Row | null | undefined, w: Work) => str(p?.currency) || w.base;
+const taskCurrency = (t: Row, w: Work) => str(t.currency).trim() || projectCurrency(byId(w.projects, t.projectId), w);
+/** La fecha siguiente de una tarea que se repite (`next_recurrence_date`). */
+export function nextRepeat(current: string, rec: string, today: string): string {
+  const base = validDate(current) ? current : today;
+  const step: Row = { daily: 1, weekly: 7, biweekly: 14 };
+  if (step[rec]) return addDays(base, step[rec]);
+  if (rec !== 'monthly') return '';
+  const [y, m, d] = base.split('-').map(Number);
+  const last = new Date(Date.UTC(y, m + 1, 0, 12)).getUTCDate();
+  return new Date(Date.UTC(y, m, Math.min(d, last), 12)).toISOString().slice(0, 10);
+}
 const runningEntry = (w: Work) => w.time.find((e) => e.running) ?? null;
 
 /** «2 h 30 min». */
@@ -302,6 +317,7 @@ const PROJECT_PROPS: Row = {
   inicio: { type: 'string', description: 'AAAA-MM-DD. Por defecto, hoy.' },
   entrega: { type: 'string', description: 'AAAA-MM-DD.' },
   descripcion: { type: 'string', description: 'De qué va (máx. 10000).' },
+  avisos: { type: 'string', enum: Object.keys(NOTICES), description: 'Cuándo avisa la app al cliente en su portal al cambiar una tarea. Por defecto, manual. Otra cosa, solo si el dueño lo pide.' },
   etapas: { type: 'array', items: { type: 'string' }, description: 'Los nombres de sus etapas, en orden (hasta 12). Al editar, las que conservan el nombre siguen como estaban.' },
 };
 const CHECK_PROP = { type: 'array', items: { type: 'object', properties: { texto: { type: 'string' }, hecho: { type: 'boolean' } }, required: ['texto'], additionalProperties: false }, description: 'Su lista de pasos. Al editar, sustituye a la de antes.' };
@@ -317,6 +333,9 @@ const TASK_PROPS: Row = {
   lista: CHECK_PROP,
   precio_fijo: { type: 'number', description: 'Si se cobra a precio cerrado, cuánto. Con él, sus horas no suman dinero. 0 lo quita.' },
   tarifa: { type: ['number', 'null'], description: 'Su tarifa por hora, si no es la del proyecto. null vuelve a la del proyecto.' },
+  moneda: { type: 'string', enum: ['', 'USD', 'EUR', 'USDT', 'VES'], description: 'La de su precio, si no es la del proyecto. Vacío vuelve a la del proyecto.' },
+  repeticion: { type: 'string', enum: Object.keys(REPEAT), description: 'Al pasarla a hecho se crea la siguiente, con su fecha.' },
+  avisos: { type: 'string', enum: Object.keys(NOTICES), description: 'Cuándo avisa la app al cliente en su portal. manual usa lo del proyecto. Otra cosa, solo si el dueño lo pide.' },
   espacio: { type: 'string', description: 'Solo si no tiene proyecto: su espacio.' },
 };
 const ENTRY_PROPS: Row = {
@@ -442,6 +461,7 @@ export function trabajo(ctx: Ctx) {
     if (has(p, 'entrega')) out.dueDate = day(p.entrega);
     if (out.startDate && out.dueDate && out.dueDate < out.startDate) throw fail('La entrega no puede ser antes del comienzo.');
     if (has(p, 'descripcion')) out.description = text(p.descripcion, 10_000);
+    if (has(p, 'avisos')) out.notifyMode = option(NOTICES, p.avisos, '«avisos»');
     if (has(p, 'espacio')) {
       if (p.espacio) out.spaceId = findSpace(w.spaces, p.espacio).id;
       else delete out.spaceId;
@@ -465,7 +485,7 @@ export function trabajo(ctx: Ctx) {
   // ── Tareas ──
 
   const taskLine = (t: Row, w: Work) =>
-    [taskName(t, w), t.projectId ? '' : 'sin proyecto', TASK_LABEL[t.status] ?? 'Por hacer', t.priority ? `prioridad ${norm(PRIORITY_LABEL[t.priority])}` : '', t.dueDate ? `vence ${t.dueDate}` : '', t.parentId ? 'subtarea' : '', isFixed(t) ? `precio cerrado ${money(t.value, projectCurrency(byId(w.projects, t.projectId), w))}` : ''].filter(Boolean).join(' · ') + ` · id ${t.id}`;
+    [taskName(t, w), t.projectId ? '' : 'sin proyecto', TASK_LABEL[t.status] ?? 'Por hacer', t.priority ? `prioridad ${norm(PRIORITY_LABEL[t.priority])}` : '', t.dueDate ? `vence ${t.dueDate}` : '', t.parentId ? 'subtarea' : '', isFixed(t) ? `precio cerrado ${money(t.value, taskCurrency(t, w))}` : '', t.recurrence ? `se repite: ${keyOf(REPEAT, t.recurrence)}` : ''].filter(Boolean).join(' · ') + ` · id ${t.id}`;
 
   /** Los campos de una tarea (el proyecto y la madre van aparte). */
   function taskFields(p: Row, t: Row, w: Work, isNew: boolean): Row {
@@ -496,6 +516,9 @@ export function trabajo(ctx: Ctx) {
       out.value = value;
     }
     if (has(p, 'tarifa')) out.rate = p.tarifa === null ? null : amount(p.tarifa, 'La tarifa');
+    if (has(p, 'moneda')) out.currency = p.moneda ? currency(p.moneda) : '';
+    if (has(p, 'repeticion')) out.recurrence = option(REPEAT, p.repeticion, 'La repetición');
+    if (has(p, 'avisos')) out.notifyMode = option(NOTICES, p.avisos, '«avisos»');
     if (has(p, 'estado')) out = setTaskStatus(out, option(TASK_STATUS, p.estado, 'El estado'), w);
     return out;
   }
@@ -587,7 +610,7 @@ export function trabajo(ctx: Ctx) {
         const earned = round2(entries.reduce((s, e) => s + entryValue(e, w), 0) + tasks.filter((t) => t.status === 'done' && isFixed(t)).reduce((s, t) => s + (Number(t.value) || 0), 0));
         const out: Row = {
           id: p.id, clave: projectCode(p), nombre: p.name, cliente: customerName(w, p.customerId) || null, espacio: spaceName(w, p.spaceId) || null, estado: PROJECT_LABEL[p.status] ?? 'Pendiente', descripcion: p.description || null,
-          moneda: cur, presupuesto: Number(p.budget) || 0, tarifa: Number(p.rate) || 0, inicio: p.startDate || null, entrega: p.dueDate || null,
+          moneda: cur, presupuesto: Number(p.budget) || 0, tarifa: Number(p.rate) || 0, inicio: p.startDate || null, entrega: p.dueDate || null, avisos: keyOf(NOTICES, p.notifyMode),
           etapas: list(p.stages).map((s) => ({ nombre: s.name, hecha: s.done === true })),
           tareas: [...tasks].sort((a, b) => Number(a.num) - Number(b.num)).map((t) => taskLine(t, w)),
           horas: { total: durationText(entries.reduce((s, e) => s + entryMinutes(e), 0)), valor_del_trabajo: earned, por_facturar: durationText(pending.entries.reduce((s, e) => s + entryMinutes(e), 0)), tareas_a_precio_cerrado_por_facturar: pending.tasks.length, importe_por_facturar: pendingValue },
@@ -688,7 +711,7 @@ export function trabajo(ctx: Ctx) {
           estado: TASK_LABEL[t.status] ?? 'Por hacer', prioridad: PRIORITY_LABEL[t.priority] ?? null, inicio: t.startDate || null, vence: t.dueDate || null, terminada: t.doneAt ? str(t.doneAt).slice(0, 10) : null, descripcion: t.description || null,
           lista: list(t.checklist).map((c) => ({ texto: c.text, hecho: c.done === true })), subtareas: w.tasks.filter((x) => x.parentId === t.id).map((x) => taskLine(x, w)), relaciones: relations,
           comentarios: list(t.comments).map((c) => ({ fecha: str(c.at).slice(0, 10), texto: c.text })),
-          precio_fijo: isFixed(t) ? Number(t.value) : null, tarifa: taskRate(t, w), moneda: projectCurrency(p, w), horas: entries.map((e) => entryLine(e, w)), tiempo: durationText(entries.reduce((s, e) => s + entryMinutes(e), 0)),
+          precio_fijo: isFixed(t) ? Number(t.value) : null, tarifa: taskRate(t, w), moneda: taskCurrency(t, w), repeticion: keyOf(REPEAT, t.recurrence), avisos: keyOf(NOTICES, t.notifyMode), horas: entries.map((e) => entryLine(e, w)), tiempo: durationText(entries.reduce((s, e) => s + entryMinutes(e), 0)),
           valor: isFixed(t) ? Number(t.value) : round2(entries.reduce((s, e) => s + entryValue(e, w), 0)), factura: doc ? docName(doc, w) : null,
         });
       }
@@ -743,8 +766,20 @@ export function trabajo(ctx: Ctx) {
         }
         next = { ...next, updatedAt: nowIso() };
         w.tasks = w.tasks.map((x) => (x.id === next.id ? next : x));
+        // Una que se repite, al terminarla, deja puesta la siguiente (`on_task_status_changed`).
+        let after: Row | null = null;
+        if (next.status === 'done' && prev.status !== 'done' && next.recurrence) {
+          const { parentId: _p, ...fresh } = newTask(w, str(next.projectId), '', conn);
+          after = {
+            ...fresh, parentId: '', title: next.title, description: str(next.description), priority: str(next.priority), dueDate: nextRepeat(str(next.dueDate), next.recurrence, today), recurrence: next.recurrence,
+            value: Number(next.value) || 0, rate: next.rate ?? null, currency: str(next.currency), notifyMode: str(next.notifyMode), checklist: list(next.checklist).map((c) => ({ id: crmId('chk'), text: c.text, done: false })),
+            ...(!next.projectId && next.spaceId ? { spaceId: next.spaceId } : {}), updatedAt: nowIso(),
+          };
+          w.tasks = [...w.tasks, after];
+          ops.push(upsert('crm_tasks', after));
+        }
         await push([upsert('crm_tasks', next), ...ops]);
-        return reply(`Actualizada: ${taskLine(next, w)}`);
+        return reply(`Actualizada: ${taskLine(next, w)}${after ? `\nCreada la siguiente: ${taskLine(after, w)}` : ''}`);
       }
       case 'comentar_tarea': {
         const body = text(args.texto, 4000);

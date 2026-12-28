@@ -416,7 +416,7 @@ await it('ventas: cada conexión ve solo lo suyo', async () => {
   const names = async (conn) => (await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, conn)).result.tools.map((t) => t.name);
   assert.ok(!(await names(STUDIO)).includes('ver_clientes'));
   const read = await names({ id: 'r', name: 'Leer', scopes: ['clientes:leer', 'documentos:leer'] });
-  assert.deepEqual(read, ['ver_negocio', 'ver_clientes', 'ver_cliente', 'ver_documentos', 'ver_documento'].filter((n) => n !== 'ver_negocio'));
+  assert.deepEqual(read, ['ver_negocio', 'ver_clientes', 'ver_cliente', 'ver_documentos', 'ver_documento', 'ver_biblioteca'].filter((n) => n !== 'ver_negocio'));
   assert.ok((await names(VENTAS)).includes('apuntar_cobro') && (await names(VENTAS)).includes('borrar'));
   assert.ok(/permiso/.test((await sell('crear_clientes', { clientes: [{ nombre: 'X' }] }, { id: 'r', name: 'Leer', scopes: ['clientes:leer'] })).text));
 });
@@ -495,11 +495,51 @@ await it('ventas: una factura como las apps, con los datos fiscales del espacio'
     assert.ok((await sell('crear_documento', bad)).bad, JSON.stringify(bad));
   }
 });
+await it('ventas: una propuesta con sus bloques y secciones, como los guarda el escritorio', async () => {
+  db.crm_files.push({ id: 'mfil_foto', bucket: 'negocio', path: 'photos/2026/12/foto.jpg', mime: 'image/jpeg', name: 'foto.jpg', deleted_at: null }, { id: 'mfil_pdf', bucket: 'negocio', path: 'files/a.pdf', mime: 'application/pdf', name: 'a.pdf', deleted_at: null }, { id: 'mfil_portal', bucket: 'portal', path: 'x/a.jpg', mime: 'image/jpeg', name: 'a.jpg', deleted_at: null });
+  const base = { tipo: 'propuesta', cliente: 'Ana Ruiz', lineas: [{ concepto: 'Redes', precio: 10 }] };
+  const items = { cifras: [{ valor: '16', titulo: 'piezas', texto: 'al mes' }], objetivos: [{ titulo: 'a', texto: 'b' }], alcance: [{ titulo: 'a', texto: 'b' }], calendario: [{ cuando: 'Semana 1', titulo: 'Reel', texto: 'x' }], equipo: [{ nombre: 'Alan', cargo: 'Dirección', texto: 'x' }], testimonios: [{ texto: 'Bien', nombre: 'Ana', cargo: 'Dueña' }], trabajos: [{ titulo: 'a', texto: 'b', imagen: 'mfil_foto' }], galeria: [{ imagen: 'mfil_foto', pie: 'Calle' }] };
+  const bloques = [{ tipo: 'introduccion', texto: 'Hola' }, { tipo: 'contenido', titulo: 'Más', texto: 'y' }, { tipo: 'imagen', imagen: 'mfil_foto', pie: 'Enero' }, ...Object.entries(items).map(([tipo, elementos]) => ({ tipo, elementos }))];
+  const secciones = [{ titulo: 'Garantía', texto: '30 días' }, { titulo: 'Confidencialidad', texto: '2 años' }];
+  const r = await sell('crear_documento', { ...base, bloques, secciones });
+  assert.equal(r.bad, false, r.text);
+  const row = db.crm_docs.at(-1);
+  // Las mismas claves que `BLOCK_KINDS` e `item_fields` del escritorio.
+  const rust = readFileSync(new URL('../../../desktop/crates/schwarck-core/src/editor.rs', import.meta.url), 'utf8');
+  const kinds = [...rust.split('pub const BLOCK_KINDS')[1].split('];')[0].matchAll(/\("(\w+)", "/g)].map((m) => m[1]);
+  assert.deepEqual(row.data.blocks.map((b) => b.kind).sort(), kinds.sort());
+  const fields = rust.split('pub fn item_fields')[1].split('fn item(')[0];
+  for (const b of row.data.blocks.filter((x) => x.items)) {
+    const line = fields.split('\n').find((l) => l.includes(`"${b.kind}"`));
+    assert.deepEqual(Object.keys(b.items[0]).filter((k) => k !== 'id').sort(), [...line.split('json!')[1].matchAll(/"(\w+)":/g)].map((m) => m[1]).sort(), b.kind);
+  }
+  assert.deepEqual([row.data.blocks[0].title, row.data.blocks[0].body, row.data.blocks[2].image, row.data.blocks.at(-1).title], ['Introducción', 'Hola', 'storage://negocio/photos/2026/12/foto.jpg', 'Inversión']);
+  assert.deepEqual(row.data.sections.map((x) => [x.title, x.body]), [['Garantía', '30 días'], ['Confidencialidad', '2 años']]);
+  // Lo que se lee se puede devolver tal cual; lo que no se manda no se toca.
+  const seen = JSON.parse((await sell('ver_documento', { documento: row.id })).text);
+  const before = structuredClone(row.data.blocks);
+  assert.equal((await sell('editar_documento', { documento: row.id, cambios: { notas: 'x' } })).bad, false);
+  assert.deepEqual([row.data.blocks, row.data.sections.length], [before, 2]);
+  assert.equal((await sell('editar_documento', { documento: row.id, cambios: { bloques: seen.bloques, secciones: seen.secciones } })).bad, false);
+  const bare = (list) => list.map(({ id: _, items: its, ...b }) => ({ ...b, ...(its ? { items: its.map(({ id: _i, ...x }) => x) } : {}) }));
+  assert.deepEqual(bare(row.data.blocks), bare(before));
+  assert.equal((await sell('editar_documento', { documento: row.id, cambios: { secciones: [] } })).bad, false);
+  assert.deepEqual(row.data.sections, []);
+  for (const [bad, why] of [[{ tipo: 'nada' }, /tipo/], [{ tipo: 'constructor' }, /tipo/], [{ tipo: 'alcance' }, /elementos/], [{ tipo: 'alcance', texto: 'x' }, /no lleva texto/], [{ tipo: 'alcance', elementos: [{ cuando: 'x' }] }, /no lleva cuando/], [{ tipo: 'contenido', texto: 'x'.repeat(8001) }, /8000/], [{ tipo: 'imagen', imagen: 'https://x.test/a.png' }, /ninguna imagen/], [{ tipo: 'imagen', imagen: 'storage://negocio/otro.jpg' }, /ninguna imagen/], [{ tipo: 'imagen', imagen: 'mfil_pdf' }, /no es una imagen/], [{ tipo: 'imagen', imagen: 'mfil_portal' }, /ninguna imagen/]]) {
+    const x = await sell('editar_documento', { documento: row.id, cambios: { bloques: [bad] } });
+    assert.ok(x.bad && why.test(x.text), `${JSON.stringify(bad).slice(0, 80)}: ${x.text}`);
+  }
+  assert.ok((await sell('editar_documento', { documento: row.id, cambios: { bloques: [{ tipo: 'precio' }, { tipo: 'precio' }] } })).bad);
+  assert.ok(/propuestas/.test((await sell('crear_documento', { ...base, tipo: 'cotizacion', bloques })).text));
+  // Los demás grupos cuentan documentos y archivos.
+  row.deleted_at = stamp();
+  db.crm_files.splice(-3);
+});
 await it('ventas: editar el borrador, emitir con el número de Supabase y no tocarlo después', async () => {
   const inv = db.crm_docs.find((x) => x.data.type === 'invoice');
   const ed = await sell('editar_documento', { documento: inv.id, cambios: { notas: 'Gracias, Patricio.', envio: 10 } });
   assert.equal(ed.bad, false, ed.text);
-  assert.deepEqual([inv.data.notes, inv.data.shipping, inv.data.items.length], ['Gracias, Patricio.', { amount: 10 }, 2]);
+  assert.deepEqual([inv.data.notes, inv.data.shipping, inv.data.items.length], ['Gracias, Patricio.', { label: 'Envío', amount: 10 }, 2]);
   const no = await sell('emitir_documento', { documento: inv.id }, { id: 'x', name: 'Sin emitir', scopes: ['documentos:escribir'] });
   assert.ok(no.bad && /permiso/.test(no.text));
   const em = await sell('emitir_documento', { documento: inv.id });
@@ -877,7 +917,7 @@ const biz = (name, args = {}, conn = NEGOCIO) => good(name, args, conn);
 const no = (why, name, args, conn = NEGOCIO) => refused(why, name, args, conn);
 await it('mi negocio: cada parte pide su permiso, y ver los datos con lo que falta', async () => {
   const names = async (scopes) => (await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, { id: 'x', name: 'X', scopes })).result.tools.map((t) => t.name);
-  assert.deepEqual(await names(['ajustes:leer']), ['ver_ajustes']);
+  assert.deepEqual(await names(['ajustes:leer']), ['ver_ajustes', 'ver_biblioteca']);
   assert.deepEqual(await names(['espacios:leer', 'archivos:leer']), ['ver_espacios', 'ver_archivos']);
   assert.deepEqual(await names(['portal:leer']), ['ver_portales', 'ver_portal']);
   await no(/permiso/, 'editar_ajustes', { cambios: { frase: 'x' } }, { id: 'x', name: 'X', scopes: ['ajustes:leer'] });
@@ -1070,6 +1110,126 @@ await it('portal: crearlo, archivarlo con confirmación, y quitar pasa por la pa
 await it('portal: nada de lo que se guarda dice que lo hizo una conexión', async () => {
   const visible = Object.entries(db).filter(([t]) => t.startsWith('portal_')).map(([, rows]) => JSON.stringify(rows)).join('\n');
   assert.ok(!/mcp|claude|\bIA\b|conexi[oó]n|conector/i.test(visible), visible.match(/.{30}(mcp|claude|conector).{30}/i)?.[0]);
+});
+const ALL = { id: 'k-all', name: 'Todo', scopes: SCOPES };
+const full = (name, args = {}) => good(name, args, ALL);
+const fails = (why, name, args) => refused(why, name, args, ALL);
+const last = (table) => db[table].at(-1);
+const src = (path) => readFileSync(new URL(`../../../desktop/crates/${path}`, import.meta.url), 'utf8');
+await it('como la app: país, impuesto y contactos de un cliente, y corregir el principal no se pierde', async () => {
+  await full('crear_clientes', { clientes: [{ nombre: 'Perros SL', correo: 'hola@perros.test', direccion: 'Calle 1', pais: 'España', impuesto_por_defecto: 21, contactos: [{ nombre: 'Luis', cargo: 'Compras' }, { nombre: 'Eva', correo: 'eva@perros.test', principal: true }] }] });
+  const c = last('crm_customers');
+  assert.deepEqual([c.data.name, c.data.company, c.data.email, c.data.country, c.data.defaultTaxRate, c.data.contacts.map((x) => x.primary)], ['Eva', 'Perros SL', 'eva@perros.test', 'España', 21, [false, true]]);
+  const [, eva] = c.data.contacts;
+  await full('editar_cliente', { cliente: c.id, cambios: { telefono: '+34 600' } });
+  assert.deepEqual([c.data.phone, c.data.contacts[1].phone, c.data.contacts[0].phone, c.data.contacts[1].id], ['+34 600', '+34 600', '', eva.id]);
+  await full('editar_cliente', { cliente: c.id, cambios: { contactos: [{ nombre: 'Eva', correo: 'eva@perros.test', cargo: 'Dirección' }] } });
+  assert.deepEqual([c.data.contacts.length, c.data.contacts[0].id, c.data.contacts[0].role], [1, eva.id, 'Dirección']);
+  await fails(/de 0 a 100/, 'editar_cliente', { cliente: c.id, cambios: { impuesto_por_defecto: 130 } });
+  await fails(/no es un correo/, 'editar_cliente', { cliente: c.id, cambios: { contactos: [{ nombre: 'X', correo: 'x' }] } });
+  // Sus documentos llevan el país y su impuesto.
+  await full('crear_documento', { tipo: 'propuesta', cliente: c.id, lineas: [{ concepto: 'Redes', precio: 100 }] });
+  const d = last('crm_docs').data;
+  assert.deepEqual([d.customer.address, d.tax, d.style.layout, d.style.cover], ['Calle 1, España', { label: 'IVA', rate: 21 }, 'clean', 'none']);
+  await full('subir_archivo', { para: 'logo_cliente', cliente: c.id, enlace: 'https://cdn.example.com/logo.png' });
+  assert.match(c.data.logo, /^storage:\/\/negocio\/logos\//);
+});
+await it('como la app: diseño, equivalencia, entrega, datos extra y fotos de un documento', async () => {
+  db.crm_files.push({ id: 'mfil_linea', bucket: 'negocio', path: 'photos/l.jpg', mime: 'image/jpeg', name: 'l.jpg', deleted_at: null });
+  const args = { tipo: 'factura', cliente: 'patricio@cliente.test', lineas: [{ concepto: 'Horas', precio: 10, cantidad: 3, unidad: 'hora', imagen: 'mfil_linea' }], envio: 5, nombre_envio: 'Transporte', equivalencia: { moneda: 'VES', tasa: 40, fuente: 'BCV' }, fecha_entrega: '2026-12-20', datos_cliente: [{ dato: 'Orden', valor: 'A-1' }], diseno: { formato: 'clasico', color: '#FF0000', portada: 'oscura', tamano_logo: 60 }, con_firma: false, notas: 'Gracias, [nombre].' };
+  await full('crear_documento', args);
+  const row_ = last('crm_docs');
+  const d = row_.data;
+  assert.deepEqual([d.items[0].unit, d.items[0].image, d.shipping, d.supplyDate, d.signature, d.notes], ['hora', 'storage://negocio/photos/l.jpg', { label: 'Transporte', amount: 5 }, '2026-12-20', false, 'Gracias, Patricio.']);
+  assert.deepEqual([d.equiv.currency, d.equiv.rate, d.equiv.source, d.equiv.date], ['VES', 40, 'BCV', d.issueDate]);
+  assert.deepEqual([d.style.layout, d.style.accent, d.style.cover, d.style.logoSize, d.style.font], ['classic', '#ff0000', 'deep', 60, 'inter']);
+  assert.deepEqual(d.customer.extraFields.map((x) => [x.label, x.value]), [['Orden', 'A-1']]);
+  // Lo leído se puede devolver, y otro cambio no pierde nada.
+  const seen = JSON.parse(await full('ver_documento', { documento: row_.id }));
+  await full('editar_documento', { documento: row_.id, cambios: { lineas: seen.lineas.map(({ concepto, precio, cantidad, unidad, imagen }) => ({ concepto, precio, cantidad, unidad, imagen })), equivalencia: seen.equivalencia, diseno: { letra: 'mono' } } });
+  assert.deepEqual([row_.data.items[0].image, row_.data.items[0].unit, row_.data.customer.extraFields.length, row_.data.style.layout, row_.data.style.font, row_.data.equiv.rate], ['storage://negocio/photos/l.jpg', 'hora', 1, 'classic', 'mono', 40]);
+  await full('editar_documento', { documento: row_.id, cambios: { moneda: 'VES' } });
+  assert.equal(row_.data.equiv, null);
+  for (const [bad, why] of [[{ equivalencia: { moneda: 'VES', tasa: 1 } }, /otra moneda/], [{ equivalencia: { moneda: 'USD' } }, /tasa/], [{ diseno: { formato: 'constructor' } }, /formato/], [{ diseno: { tamano_logo: 5 } }, /24 a 96/], [{ lineas: [{ concepto: 'a', unidad: 'siglo' }] }, /unidad/]]) await fails(why, 'editar_documento', { documento: row_.id, cambios: bad });
+  row_.deleted_at = stamp();
+  const panels = src('schwarck-desktop/src/doc_panels.rs');
+  for (const k of ['clean', 'bold', 'classic', 'inter', 'dm', 'mono', 'none', 'sky', 'deep']) assert.ok(panels.includes(`("${k}", `), k);
+});
+await it('como la app: la biblioteca y las plantillas del dueño', async () => {
+  const s = db.crm_settings[0].data;
+  await full('guardar_en_biblioteca', { titulo: 'Garantía', texto: '30 días.', categoria: 'Garantía' });
+  await full('guardar_en_biblioteca', { titulo: 'Fases', bloque: { tipo: 'calendario', elementos: [{ cuando: 'Semana 1', titulo: 'Arranque' }] } });
+  assert.deepEqual([db.crm_settings[0].data.name === s.name, db.crm_settings[0].data.sections[0].category, db.crm_settings[0].data.savedBlocks[0].block.kind, 'id' in db.crm_settings[0].data.savedBlocks[0].block], [true, 'Garantía', 'timeline', false]);
+  const lib = JSON.parse(await full('ver_biblioteca'));
+  assert.equal(lib.bloques[0].bloque.elementos[0].cuando, 'Semana 1');
+  await full('guardar_en_biblioteca', { id: lib.secciones[0].id, titulo: 'Garantía', texto: '60 días.' });
+  assert.deepEqual(db.crm_settings[0].data.sections.map((x) => [x.body, x.category]), [['60 días.', 'Garantía']]);
+  await fails(/Ya está/, 'guardar_en_biblioteca', { titulo: 'garantía', texto: 'x' });
+  await fails(/precio/, 'guardar_en_biblioteca', { titulo: 'P', bloque: { tipo: 'precio' } });
+  db.crm_settings[0].data.savedTemplates = [{ id: 'tpl_1', docType: 'proposal', label: 'Mensual', payload: { title: 'Plan', items: [{ id: 'x', name: 'Cuota', qty: 1, price: 0 }], blocks: [{ id: 'b', kind: 'intro', title: 'Hola', body: 'Hola [nombre]:' }], sections: [{ id: 's', title: 'Legal', body: 'y' }], notes: '', style: { layout: 'bold', cover: 'sky' } } }];
+  await full('crear_documento', { tipo: 'propuesta', cliente: 'patricio@cliente.test', plantilla: 'mensual' });
+  const d = last('crm_docs').data;
+  assert.deepEqual([d.title, d.items[0].name, d.items[0].id === 'x', d.blocks[0].body, d.sections[0].title, d.style.cover], ['Plan', 'Cuota', false, 'Hola Patricio:', 'Legal', 'sky']);
+  await fails(/Están: ninguna/, 'crear_documento', { tipo: 'factura', cliente: 'patricio@cliente.test', plantilla: 'mensual' });
+  await fails(/al menos una línea/, 'crear_documento', { tipo: 'factura', cliente: 'patricio@cliente.test' });
+});
+await it('como la app: tareas que se repiten, su moneda y sus avisos, y gastos fijos', async () => {
+  const { nextRepeat } = await import('./trabajo.ts');
+  assert.deepEqual([nextRepeat('2027-01-31', 'monthly', ''), nextRepeat('2026-12-15', 'monthly', ''), nextRepeat('2026-12-28', 'biweekly', ''), nextRepeat('', 'daily', '2026-12-31')], ['2027-02-28', '2027-01-15', '2027-01-11', '2027-01-01']);
+  await full('crear_tareas', { tareas: [{ titulo: 'Informe del mes', vence: '2026-12-31', repeticion: 'mensual', precio_fijo: 50, moneda: 'EUR', avisos: 'al_completar', lista: [{ texto: 'Cifras', hecho: true }] }] });
+  const t = last('crm_tasks');
+  assert.deepEqual([t.data.recurrence, t.data.currency, t.data.notifyMode], ['monthly', 'EUR', 'on_done']);
+  const n0 = db.crm_tasks.length;
+  await full('editar_tarea', { tarea: t.id, cambios: { estado: 'hecho' } });
+  const next = last('crm_tasks').data;
+  assert.deepEqual([db.crm_tasks.length, next.dueDate, next.status, next.recurrence, next.currency, next.value, next.checklist[0].done, next.num], [n0 + 1, '2027-01-31', 'todo', 'monthly', 'EUR', 50, false, t.data.num + 1]);
+  await full('editar_tarea', { tarea: t.id, cambios: { prioridad: 'alta' } });
+  assert.equal(db.crm_tasks.length, n0 + 1);
+  await full('crear_gastos', { gastos: [{ titulo: 'Dominio anual', importe: 120, repeticion: 'anual' }] });
+  assert.equal(last('crm_expenses').data.recurrence, 'yearly');
+  const sum = JSON.parse(await full('resumen_dinero'));
+  assert.equal(sum.gastos_fijos_al_mes, 10);
+  const rust = src('schwarck-core/src/work.rs') + src('schwarck-core/src/dinero.rs');
+  for (const k of ['daily', 'weekly', 'biweekly', 'monthly', 'on_done', 'on_status', 'quarterly', 'yearly']) assert.ok(rust.includes(`("${k}", `), k);
+});
+await it('como la app: páginas con bloques visuales, fijadas y con su icono', async () => {
+  await full('crear_pagina', { titulo: 'Plan visual', contenido: 'Antes\n\n{{nuevo:1}}\n\nDespués', icono: '\u{1F680}', portada: '#0071BC', fijada: true, bloques: [{ tipo: 'cifras', elementos: [{ valor: '16', titulo: 'piezas' }] }, { tipo: 'video', enlace: 'https://youtu.be/x' }] });
+  const p = last('crm_pages');
+  assert.deepEqual([p.data.blocks.map((b) => b.kind), p.data.pinnedHome, p.data.cover, p.data.blocks[1].items[0].value], [['p', 'numbers', 'p', 'video'], true, { color: '#0071bc' }, '16']);
+  const seen = JSON.parse(await full('ver_pagina', { pagina: p.id }));
+  const id = seen.bloques_visuales[0].bloque;
+  assert.ok(seen.contenido.includes(`{{bloque:${id} cifras`));
+  await full('editar_pagina', { pagina: p.id, cambios: { bloques: [{ ...seen.bloques_visuales[0], elementos: [{ valor: '20', titulo: 'piezas' }] }] } });
+  assert.deepEqual([p.data.blocks.length, p.data.blocks[1].id, p.data.blocks[1].items[0].value], [4, id, '20']);
+  await fails(/enlace/, 'editar_pagina', { pagina: p.id, cambios: { bloques: [{ tipo: 'video' }] } });
+  await fails(/tipo/, 'editar_pagina', { pagina: p.id, cambios: { bloques: [{ tipo: 'precio' }] } });
+  await fails(/emoji/, 'editar_pagina', { pagina: p.id, cambios: { icono: 'x' } });
+  const kinds = src('schwarck-core/src/pages.rs').split('pub const RICH_BLOCKS')[1].split('];')[0];
+  const { RICH } = await import('./bloques.ts');
+  assert.deepEqual([...kinds.matchAll(/"(\w+)"/g)].map((m) => m[1]).sort(), [...RICH].sort());
+});
+await it('como la app: marcas de espacio, anuncios, paleta, logo del estudio y espacios', async () => {
+  const post = db.crm_posts.find((x) => x.brand_id === 'mbrd_001' && !x.deleted_at && x.data.spaceId === 'sp_sch');
+  await full('editar_marca', { marca: 'mbrd_001', cambios: { espacio: 'FFH' } });
+  assert.deepEqual([db.crm_brands[0].data.spaceId, post.data.spaceId], ['sp_ffh', 'sp_ffh']);
+  await full('crear_campanas', { campanas: [{ nombre: 'Anuncios', marca: 'mbrd_001', gastado: 100, color: '#112233', icono: 'rocket', anuncios: [{ nombre: 'A', gastado: 30, estado: 'terminado', publicacion: post.id, enlace: 'https://x.test', tipo_presupuesto: 'diario' }] }] });
+  const c = last('crm_campaigns');
+  assert.deepEqual([c.data.color, c.data.icon, c.data.spent, c.data.ads[0].status, c.data.ads[0].postId, c.data.ads[0].budgetType], ['#112233', 'i:rocket', 100, 'done', post.id, 'daily']);
+  await full('editar_campana', { campana: c.id, cambios: { anuncios: [{ nombre: 'A', gastado: 50 }] } });
+  assert.equal(c.data.spent, 120);
+  await full('editar_ajustes', { cambios: { colores: [{ nombre: 'Principal', color: '#ABCDEF' }], letra_titulos: 'poppins' } });
+  await full('subir_archivo', { para: 'logo_negocio', enlace: 'https://cdn.example.com/logo.png' });
+  await full('subir_archivo', { para: 'logo_negocio', version: 'icono', enlace: 'https://cdn.example.com/logo.png' });
+  await full('subir_archivo', { para: 'documento_marca', enlace: 'https://cdn.example.com/doc.pdf' });
+  const s = db.crm_settings[0].data;
+  assert.deepEqual([s.brand.colors[0].hex, s.brand.headingFont, s.brand.logos.icon.type, s.brand.files.length, s.name !== undefined], ['#abcdef', 'poppins', 'image/png', 1, true]);
+  assert.match(s.logo, /^data:image\/png;base64,/);
+  await full('guardar_espacio', { espacio: 'FFH', datos: { icono: 'heart', moneda: 'EUR' } });
+  const sp = db.crm_spaces.find((x) => x.id === 'sp_ffh').data;
+  assert.deepEqual([sp.icon, sp.currency], ['i:heart', 'EUR']);
+  const { ICONS } = await import('./comun.ts');
+  const marks = src('schwarck-desktop/src/marks.rs');
+  for (const k of ICONS) assert.ok(marks.includes(`("${k}", IconName`), k);
 });
 await it('la guía para otras IA nombra cada herramienta, cada campo y cada valor', async () => {
   const guide = readFileSync(new URL('../../../docs/guia-ia-negocio.md', import.meta.url), 'utf8');

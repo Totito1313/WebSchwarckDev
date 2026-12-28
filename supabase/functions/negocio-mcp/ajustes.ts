@@ -8,22 +8,31 @@
 // - No cambia la moneda principal, de la que dependen todas las cuentas.
 // - No quita espacios: se archivan.
 
-import { crmId, has, json, list, money, norm, nowIso, reply, round2, store, str, text } from './comun.ts';
+import { ICONS, crmId, has, json, list, money, norm, nowIso, reply, round2, store, str, text } from './comun.ts';
+import { BLOCK_PROPS, bloques } from './bloques.ts';
 import type { Conn, Ctx, Row, Tool } from './comun.ts';
 import { billingProfileFor } from './ventas.ts';
 
 /** `METHODS` del escritorio: clave, nombre y los datos que pide cada forma de cobro. */
 const METHODS: Record<string, [string, string, string[]]> = {
+  transferencia: ['transfer', 'Transferencia bancaria', ['Banco', 'Titular', 'RIF / NIF', 'Cuenta / IBAN']],
   pago_movil: ['pagomovil', 'Pago Móvil', ['Banco', 'Cédula o RIF', 'Teléfono']],
-  transferencia: ['transfer', 'Transferencia en Bs', ['Banco', 'Titular', 'Cédula o RIF', 'Cuenta']],
+  stripe: ['stripe', 'Stripe', ['Enlace o cuenta']],
+  tarjeta: ['card', 'Tarjeta de crédito', ['Pasarela', 'Instrucciones']],
+  paypal: ['paypal', 'PayPal', ['Correo']],
   zelle: ['zelle', 'Zelle', ['Titular', 'Correo o teléfono']],
   binance: ['binance', 'Binance Pay', ['Pay ID', 'Usuario o correo']],
   usdt: ['usdt', 'USDT en red', ['Red', 'Dirección']],
+  cripto: ['crypto', 'Criptomonedas', ['Moneda / Red', 'Dirección']],
   wise: ['wise', 'Wise', ['Titular', 'Correo', 'IBAN o cuenta']],
-  paypal: ['paypal', 'PayPal', ['Correo']],
+  revolut: ['revolut', 'Revolut', ['Titular', 'Revtag o IBAN']],
   efectivo: ['cash', 'Efectivo', []],
+  cheque: ['check', 'Cheque', ['A nombre de', 'Instrucciones']],
   otro: ['other', 'Otro', ['Detalle']],
 };
+/** La letra de la marca (`portal::FONTS`) y los tipos de sección de la biblioteca (`LIB_CATEGORIES`). */
+const FONTS = ['inter', 'dm-sans', 'poppins', 'montserrat', 'outfit', 'space-grotesk', 'nunito', 'playfair', 'fraunces'];
+const LIB_CATEGORIES = ['Términos', 'Pagos', 'Entrega', 'Garantía', 'Legal', 'Otros'];
 const methodLabel = (key: unknown) => Object.values(METHODS).find((m) => m[0] === key)?.[1] ?? 'Otro';
 /** `SPACE_COLORS`. */
 const COLORS: Row = { azul: 'blue', verde: 'green', turquesa: 'teal', ambar: 'amber', morado: 'purple', rosa: 'pink', naranja: 'orange', gris: 'gray' };
@@ -58,6 +67,9 @@ const SETTINGS_PROPS: Row = {
   terminos: { type: 'string', description: 'Los términos y condiciones de cada documento nuevo. Vacío, no se añaden.' },
   voz: { type: 'string', description: 'Cómo habla la marca del estudio.' },
   pautas: { type: 'string', description: 'Sus pautas de diseño.' },
+  colores: { type: 'array', maxItems: 8, items: { type: 'object', properties: { nombre: { type: 'string', description: 'Principal, Secundario, Acento, Fondo, Texto…' }, color: { type: 'string', description: '#rrggbb' } }, required: ['color'], additionalProperties: false }, description: 'La paleta del estudio, en orden. Sustituye a la de antes.' },
+  letra_titulos: { type: 'string', enum: FONTS },
+  letra_textos: { type: 'string', enum: FONTS },
 };
 const SPACE_PROPS: Row = {
   clave: { type: 'string', description: 'De 2 a 4 letras o números, empezando por letra (GTC).' },
@@ -65,6 +77,8 @@ const SPACE_PROPS: Row = {
   dentro_de: { type: 'string', description: 'El espacio del que es una subdivisión: su clave. Vacío, ninguno.' },
   grupo: { type: 'string', description: 'Para ver varios juntos (por ejemplo, las empresas de un mismo cliente).' },
   color: { type: 'string', enum: Object.keys(COLORS) },
+  icono: { type: 'string', enum: ICONS, description: 'Un icono para reconocerlo en la app.' },
+  moneda: { type: 'string', enum: ['USD', 'EUR', 'USDT', 'VES'], description: 'La de su tarifa y su presupuesto.' },
   factura: { type: 'boolean', description: 'Si se factura desde la app. En false solo lleva tareas y horas, como GTC.' },
   interno: { type: 'boolean', description: 'Si es trabajo propio del estudio.' },
   tarifa: { type: ['number', 'null'], description: 'Su tarifa por hora, si no es la del negocio.' },
@@ -83,7 +97,7 @@ const FILE_OWNERS: Row = { biblioteca: '', marcas: 'crm_brands', publicaciones: 
 
 export const AJUSTES_TOOLS: Tool[] = [
   { name: 'ver_ajustes', scopes: ['ajustes:leer'], annotations: { readOnlyHint: true }, description: 'Los datos del negocio: quién es, cómo factura (tarifa, vencimientos, impuesto, notas y términos), la voz de su marca y sus formas de cobro. Dice qué falta por completar.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
-  { name: 'editar_ajustes', scopes: ['ajustes:escribir'], description: 'Cambia los datos del negocio o de su facturación: solo lo que mandes. Cambia los documentos nuevos, no los que ya existen. La moneda principal y el logo se cambian en la app.', inputSchema: { type: 'object', properties: { cambios: { type: 'object', properties: SETTINGS_PROPS, additionalProperties: false } }, required: ['cambios'], additionalProperties: false } },
+  { name: 'editar_ajustes', scopes: ['ajustes:escribir'], description: 'Cambia los datos del negocio o de su facturación: solo lo que mandes. Cambia los documentos nuevos, no los que ya existen. La moneda principal se cambia en la app; el logo se sube con subir_archivo (para = logo_negocio).', inputSchema: { type: 'object', properties: { cambios: { type: 'object', properties: SETTINGS_PROPS, additionalProperties: false } }, required: ['cambios'], additionalProperties: false } },
   {
     name: 'crear_forma_de_cobro',
     scopes: ['ajustes:escribir'],
@@ -100,6 +114,13 @@ export const AJUSTES_TOOLS: Tool[] = [
       additionalProperties: false,
     },
   },
+  { name: 'ver_biblioteca', scopes: ['ajustes:leer', 'documentos:leer'], annotations: { readOnlyHint: true }, description: 'La biblioteca de Mi negocio: las secciones (términos, garantía…) y los bloques de propuesta guardados, y las plantillas de documento del dueño. Míralas antes de redactar unas condiciones.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
+  {
+    name: 'guardar_en_biblioteca',
+    scopes: ['ajustes:escribir'],
+    description: 'Guarda en la biblioteca una sección (titulo y texto) o un bloque de propuesta (bloque), o cambia uno con su id. Los documentos que ya los llevan no cambian. Se quitan en la app.',
+    inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'Para cambiarlo (mira ver_biblioteca). Sin él, se crea.' }, titulo: { type: 'string', description: 'Su nombre (máx. 160).' }, texto: { type: 'string', description: 'Una sección: su texto (máx. 8000).' }, categoria: { type: 'string', enum: LIB_CATEGORIES }, bloque: BLOCK_PROPS }, required: ['titulo'], additionalProperties: false },
+  },
 ];
 export const ESPACIOS_TOOLS: Tool[] = [
   { name: 'ver_espacios', scopes: ['espacios:leer'], annotations: { readOnlyHint: true }, description: 'Los espacios del estudio (los frentes de trabajo), con su clave, grupo, cliente, si facturan, su tarifa, su presupuesto del mes y sus datos fiscales.', inputSchema: { type: 'object', properties: { archivados: { type: 'boolean', description: 'true para ver también los archivados.' } }, additionalProperties: false } },
@@ -112,7 +133,9 @@ export const AJUSTES_SCOPE_TEXT: Record<string, string> = { 'ajustes:leer': 'ver
 
 export function ajustes(ctx: Ctx) {
   const fail = ctx.fail;
-  const { load, loadSpaces, settings, push, upsert, find, findSpace, amount, option, changes, origin } = store(ctx);
+  const { load, loadSpaces, settings, push, upsert, find, findSpace, amount, currency, option, changes, origin } = store(ctx);
+  const { whole, toBlocks, blockView } = bloques(ctx);
+  const saveSettings = (next: Row) => push([{ table: 'crm_settings', op: 'upsert', id: 'default', row: { id: 'default', data: { ...next, updatedAt: nowIso() } } }]);
 
   const httpsLink = (v: unknown, max = 300): string => {
     const link = text(v, max);
@@ -145,7 +168,7 @@ export function ajustes(ctx: Ctx) {
             moneda_principal: str(s.currency) || 'USD', tarifa: Number(s.hourlyRate) || 0, dias_para_pagar: s.dueDays == null ? null : Number(s.dueDays) || 0, dias_de_validez: s.quoteDays == null ? null : Number(s.quoteDays) || 0,
             impuesto_automatico: s.autoTax === true, impuesto_nombre: t('taxLabel') ?? 'IVA', impuesto_tasa: s.taxRate == null || s.taxRate === '' ? 16 : Number(s.taxRate) || 0, nota_al_pie: t('notes'), terminos: t('terms'),
           },
-          marca: { voz: str(s.brand?.voice) || null, pautas: str(s.brand?.guidelines) || null, colores: list(s.brand?.colors).map((c) => ({ nombre: c.name, color: c.hex })) },
+          marca: { voz: str(s.brand?.voice) || null, pautas: str(s.brand?.guidelines) || null, colores: list(s.brand?.colors).map((c) => ({ nombre: c.name, color: c.hex })), letra_titulos: str(s.brand?.headingFont) || null, letra_textos: str(s.brand?.bodyFont) || null, tiene_logo: !!s.logo, documentos: list(s.brand?.files).map((f) => f.name) },
           formas_de_cobro: pays.map(payView), falta: missing,
         });
       }
@@ -166,9 +189,59 @@ export function ajustes(ctx: Ctx) {
           if (next.taxRate > 100) throw fail('La tasa no pasa del 100 %.');
         }
         if (has(c, 'voz') || has(c, 'pautas')) next.brand = { ...(next.brand ?? {}), ...(has(c, 'voz') ? { voice: text(c.voz, 2000) } : {}), ...(has(c, 'pautas') ? { guidelines: text(c.pautas, 4000) } : {}) };
-        next.updatedAt = nowIso();
-        await push([{ table: 'crm_settings', op: 'upsert', id: 'default', row: { id: 'default', data: next } }]);
+        if (has(c, 'colores')) {
+          const before = list(next.brand?.colors);
+          const colors = list(c.colores).slice(0, 8).map((x) => {
+            if (!/^#[0-9a-fA-F]{6}$/.test(str(x?.color))) throw fail(`El color «${str(x?.color)}» tiene que ir como #00b8d4.`);
+            const hex = x.color.toLowerCase();
+            return { id: str(before.find((b) => norm(b.hex) === hex)?.id) || crmId('col'), name: text(x.nombre, 40), hex };
+          });
+          next.brand = { ...(next.brand ?? {}), colors };
+        }
+        for (const [k, key] of [['letra_titulos', 'headingFont'], ['letra_textos', 'bodyFont']] as const) {
+          if (!has(c, k)) continue;
+          if (!FONTS.includes(c[k])) throw fail(`La letra tiene que ser: ${FONTS.join(', ')}.`);
+          next.brand = { ...(next.brand ?? {}), [key]: c[k] };
+        }
+        await saveSettings(next);
         return reply(`Guardado: ${Object.keys(c).join(', ')}. Vale para los documentos nuevos; los que ya existen no cambian.`);
+      }
+      case 'ver_biblioteca': {
+        const s = await settings();
+        const kind: Row = { invoice: 'factura', quote: 'cotizacion', proposal: 'propuesta' };
+        return json({
+          secciones: list(s.sections).map((x) => ({ id: x.id, titulo: str(x.title), categoria: str(x.category) || 'Otros', texto: str(x.body) })),
+          bloques: list(s.savedBlocks).map((x) => ({ id: x.id, titulo: str(x.label), bloque: blockView(x.block ?? {}) })),
+          plantillas: list(s.savedTemplates).map((x) => ({ id: x.id, nombre: str(x.label), tipo: kind[str(x.docType)] ?? 'cualquiera', lineas: list(x.payload?.items).length, bloques: list(x.payload?.blocks).length, secciones: list(x.payload?.sections).map((y) => str(y.title)) })),
+        });
+      }
+      case 'guardar_en_biblioteca': {
+        const s = await settings();
+        const title = whole(args.titulo, 160, 'El título');
+        if (!title) throw fail('Ponle un título.');
+        const key = args.bloque ? 'savedBlocks' : 'sections';
+        const all = list(s[key]);
+        const at = args.id ? all.findIndex((x) => x.id === args.id) : -1;
+        if (args.id && at < 0) throw fail(`No hay ${args.bloque ? 'ningún bloque guardado' : 'ninguna sección'} con ese id.`);
+        const nameKey = args.bloque ? 'label' : 'title';
+        const twin = all.find((x, i) => i !== at && norm(x[nameKey]) === norm(title));
+        if (twin) throw fail(`Ya está «${title}» en la biblioteca (id ${twin.id}): cámbialo con su id.`);
+        const id = at >= 0 ? all[at].id : crmId('lib');
+        let entry: Row;
+        if (args.bloque) {
+          const prev = at >= 0 ? [all[at].block ?? {}] : [];
+          const [made] = await toBlocks([args.bloque], prev, false);
+          if (made.kind === 'pricing') throw fail('El bloque de precio no se guarda: sale de cada propuesta.');
+          const { id: _i, ...block } = made;
+          entry = { id, label: title, block };
+        } else {
+          if (args.categoria !== undefined && !LIB_CATEGORIES.includes(args.categoria)) throw fail(`La categoría tiene que ser: ${LIB_CATEGORIES.join(', ')}.`);
+          const body = args.texto === undefined && at >= 0 ? str(all[at].body) : whole(args.texto, 8000, 'El texto');
+          if (!body) throw fail('Le falta el texto.');
+          entry = { id, title, body, category: args.categoria ?? (at >= 0 ? str(all[at].category) : 'Otros') };
+        }
+        await saveSettings({ ...s, [key]: at >= 0 ? all.map((x, i) => (i === at ? entry : x)) : [...all, entry] });
+        return reply(`${at >= 0 ? 'Cambiado' : 'Guardado'} en la biblioteca: «${title}» · id ${id}.`);
       }
       case 'crear_forma_de_cobro': {
         const [method, label, asks] = option(METHODS, args.metodo, 'El método') as [string, string, string[]];
@@ -189,7 +262,7 @@ export function ajustes(ctx: Ctx) {
           const c = customers.find((x) => s.customerId && x.id === s.customerId);
           const b = c ? billingProfileFor(s, c) : null;
           return {
-            id: s.id, clave: s.key, nombre: s.name, grupo: s.group || null, dentro_de: spaces.find((x) => x.id === s.parentId)?.key ?? null, color: colorName(s.color), factura: s.invoicing !== false, interno: s.internal === true,
+            id: s.id, clave: s.key, nombre: s.name, grupo: s.group || null, dentro_de: spaces.find((x) => x.id === s.parentId)?.key ?? null, color: colorName(s.color), icono: str(s.icon).startsWith('i:') ? s.icon.slice(2) : null, factura: s.invoicing !== false, interno: s.internal === true,
             moneda: s.currency || null, tarifa: s.rate ?? null, presupuesto_mensual: Number(s.monthlyBudget) || 0, cliente: c ? c.company || c.name : null,
             datos_fiscales: b ? { razon_social: b.legalName || null, rif: b.taxId || null, direccion: b.address || null, correo: b.email || null } : null, archivado: s.archived === true,
           };
@@ -216,6 +289,8 @@ export function ajustes(ctx: Ctx) {
         }
         if (has(d, 'grupo')) s.group = text(d.grupo, 80);
         if (has(d, 'color')) s.color = option(COLORS, d.color, 'El color');
+        if (has(d, 'icono')) s.icon = ICONS.includes(d.icono) ? `i:${d.icono}` : '';
+        if (has(d, 'moneda')) s.currency = currency(d.moneda);
         if (has(d, 'factura')) s.invoicing = d.factura === true;
         if (has(d, 'interno')) s.internal = d.interno === true;
         if (has(d, 'tarifa')) s.rate = d.tarifa === null ? null : amount(d.tarifa, 'La tarifa') || null;

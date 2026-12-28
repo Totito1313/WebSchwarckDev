@@ -4,7 +4,7 @@ Esta guía es para ti, la IA que va a trabajar con el calendario de contenido de
 
 No lleva ninguna llave dentro. La dirección secreta o la llave te la da el dueño aparte.
 
-Actualizada el 14 de diciembre de 2026 (`negocio-mcp` versión 6 y `negocio-api` versión 1).
+Actualizada el 28 de diciembre de 2026.
 
 ## Lo mínimo, para pegar como instrucciones
 
@@ -231,6 +231,8 @@ Sube una imagen, un vídeo o un documento y lo deja en su sitio. El archivo pued
 | `servicio` | Para `servicio`: su id o su nombre |
 | `gasto` | Para `recibo`: el id del gasto |
 | `pagina` | Para `pagina`: su id o su título |
+| `cliente` | Para `logo_cliente` (el logo de un cliente de Ventas): su id, su correo o su nombre |
+| `version` | Para `logo_negocio` (el logo del estudio): `principal` (por defecto; sale en los documentos y pesa menos de 250 KB), `fondo_oscuro`, `icono` o `un_color`. Un archivo de la marca del estudio va con `documento_marca`. Los dos piden `ajustes:escribir` |
 | `portal`, `avisar` | Para `recurso_portal`: el portal, y `true` si el dueño quiere que al cliente le llegue el aviso |
 | `titulo`, `nota` | Para `recurso_marca`: cómo se llama la imagen y una nota corta |
 | `portada` | Para `publicacion`: si es la que se ve en el calendario. Si no lo dices, solo lo es cuando aún no tiene ninguna |
@@ -286,6 +288,7 @@ Parámetros: `campana` (id o nombre) y `cambios`. Manda solo lo que cambia; func
 | `hashtags` | No | Separados por espacios, hasta 600. Si faltan, los de la marca |
 | `notas` | No | Indicaciones para producirla. Hasta 2000 |
 | `enlace` | No | La publicación ya en la red: `https://…` |
+| `color`, `responsable` | No | El color de su portada en el calendario (`#0071bc`) y quién la hace |
 
 Las imágenes y los vídeos no van aquí: se suben con `subir_archivo`.
 
@@ -317,6 +320,7 @@ Solo `nombre` es obligatorio.
 | `tipografia` | Hasta 200 |
 | `pautas` | Qué imágenes usar y qué evitar. Hasta 2000 |
 | `icono` | `briefcase`, `rocket`, `megaphone`, `heart`, `star`, `bulb`, `globe`, `house`, `persons`, `shield`, `bolt`, `palette`, `code`, `book`, `chart`, `box`, `phone`, `wallet`, `flag`, `sparkles`, `tag`, `display`, `money`, `calendar`, `picture`, `wrench`, `thumbs` o `pin` |
+| `espacio` | Su clave, su nombre o su id. Al cambiarlo, se lleva las campañas y publicaciones de la marca |
 
 ## Los campos de una campaña
 
@@ -349,7 +353,10 @@ Al crear, `nombre` y `marca` son obligatorios.
 | `metricas` | Objeto de rendimiento: `impresiones`, `alcance`, `resultados`, `indicador_resultado`, `coste_por_resultado`, `clics_enlace`, `clics_todos`, `cpc`, `coste_visita_destino`, `visitas_destino`, `compras` |
 | `anuncios` | Lista (hasta 40) con `id`, `nombre`, `red`, `estado` (`borrador`, `activo`, `pausado`, `terminado`), `presupuesto`, `gastado`, `alcance`, `impresiones`, `clics`, `clics_enlace`, `leads`, `resultados`, `indicador_resultado`, `coste_por_resultado`, `cpc`, `coste_visita_destino`, `visitas_destino`, `compras`, `notas` |
 | `mensual` | Lista (hasta 36) de evolución mensual: `mes` (`AAAA-MM`), `gastado`, `resultados`, `coste_por_resultado`, `impresiones`, `alcance`, `clics` |
+| `color`, `icono` | Para reconocerla en la app: `#00b8d4` y uno de los iconos de las marcas |
 | `notas` | Para el equipo. Hasta 4000 |
+
+Cada anuncio admite también `publicacion` (el id de la que promociona), `enlace` (si no es el de la campaña), `tipo_presupuesto` y `atribucion`. Lo que sube o baja su `gastado` sube o baja el de la campaña, salvo que mandes el total.
 
 En `ver_negocio`, el `estado` sale como `planned` o `active` y el `tipo` con su nombre en español («Clientes potenciales»). Al escribir se usan los valores de esta tabla.
 
@@ -372,7 +379,10 @@ Donde se pide un cliente o un lead, vale su id, su correo o su nombre. Un servic
 |---|---|
 | `nombre` | Obligatorio al crear. Hasta 120 |
 | `empresa`, `correo`, `telefono`, `rif`, `web`, `direccion` | Sus datos. El correo tiene que ser válido y no puede ser el de otro cliente |
+| `pais` | Sale al final de su dirección en los documentos |
 | `moneda` | En la que se le factura |
+| `impuesto_por_defecto` | En %. Lo llevan sus documentos nuevos; `null` lo quita |
+| `contactos` | Sus personas: `nombre`, `cargo`, `correo`, `telefono` y `principal`. El principal da su nombre, su correo y su teléfono a la ficha. Al editar, sustituyen a las de antes |
 | `notas` | Notas internas. Hasta 4000 |
 
 Si un cliente factura con varias empresas, sus datos fiscales van por espacio y se cambian en la app, en la ficha del espacio. Un documento de ese espacio los lleva solo.
@@ -394,7 +404,8 @@ Si un cliente factura con varias empresas, sus datos fiscales van por espacio y 
 | `probabilidad` | De 0 a 100. Si no, la de su etapa |
 | `interes`, `notas` | Qué le interesa y notas |
 | `proximo_paso`, `nota_proximo` | Cuándo volver a contactarlo y qué hacer |
-| `marca`, `campana` | Por cuál llegó: id o nombre |
+| `marca`, `campana`, `publicacion` | Por cuál llegó: id o nombre (de la publicación, su id) |
+| `espacio` | Si no lo dices, el de su marca |
 
 También `correo`, `telefono` y `web`.
 
@@ -419,8 +430,8 @@ Su foto se sube con `subir_archivo` y `para` en `servicio`.
 ### Documentos
 
 - `ver_documentos`: filtra por `tipo` (`factura`, `cotizacion`, `propuesta` o `recibo`), `estado`, `cliente`, `desde` y `hasta`.
-- `ver_documento`: parámetro `documento`. Todo: cliente, líneas, totales y cobros.
-- `crear_documento`: crea un **borrador**, con los datos del negocio, la forma de cobro por defecto y los días de vencimiento de Mi negocio.
+- `ver_documento`: parámetro `documento`. Todo: cliente, líneas, bloques, secciones, totales y cobros.
+- `crear_documento`: crea un **borrador**, con los datos del negocio, la forma de cobro por defecto y los días de vencimiento de Mi negocio. Con `plantilla` parte de una de las que guardó el dueño (mira `ver_biblioteca`); entonces `lineas` no es obligatorio.
 - `editar_documento`: `documento` y `cambios`. Solo mientras sigue en borrador.
 - `emitir_documento`: `documento`. Supabase le pone su número (`FAC-2026-0001`, `COT-…`, `PRO-…`) y desde ahí **no se cambia**. Hazlo solo cuando el dueño lo pida. No se lo envía al cliente: eso lo hace el dueño desde la app.
 
@@ -430,7 +441,7 @@ Los estados (`estado`) que puedes filtrar: `draft` (borrador), `sent` (enviada),
 |---|---|
 | `tipo` | `factura`, `cotizacion` o `propuesta`. Obligatorio al crear |
 | `cliente` | Obligatorio al crear |
-| `lineas` | De 1 a 100, en orden. Cada una con `servicio` (del catálogo: pone nombre, detalle, precio, unidad y foto) o con `concepto`, y `detalle`, `cantidad` (por defecto, 1) y `precio` por unidad |
+| `lineas` | De 1 a 100, en orden. Cada una con `servicio` (del catálogo: pone nombre, detalle, precio, unidad y foto) o con `concepto`, y `detalle`, `cantidad` (por defecto, 1), `precio` por unidad, `unidad` e `imagen` (el id de un archivo subido) |
 | `moneda` | Por defecto, la del cliente o la del negocio |
 | `fecha` | Por defecto, hoy |
 | `vence` | Facturas. Por defecto, los días de Mi negocio |
@@ -439,9 +450,33 @@ Los estados (`estado`) que puedes filtrar: `draft` (borrador), `sent` (enviada),
 | `impuesto` | `nombre` y `tasa` en %: `{ "nombre": "IVA", "tasa": 16 }`. Si no lo dices, el de Mi negocio cuando está puesto que se añada solo |
 | `sin_impuesto` | `true` para que no lleve ninguno |
 | `retencion` | Lo que retiene el cliente: `tasa` en % y `sobre` qué (`base` o `impuesto`). Por ejemplo, `{ "tasa": 75, "sobre": "impuesto" }` |
-| `envio` | Gastos de envío |
+| `envio`, `nombre_envio` | Gastos de envío u otro cargo, y cómo se llama |
+| `equivalencia` | El total también en otra `moneda`, con su `tasa`, su `fuente` (`BCV`, `Paralelo`, `Binance P2P` o `Acordada`) y su `fecha`. Usa la tasa que diga el dueño. `null` la quita |
+| `fecha_entrega` | Facturas: cuándo se entregó |
+| `datos_cliente` | Más datos del cliente en ese documento, cada uno con `dato` y `valor` |
+| `diseno` | `formato` (`limpio`, `titular_grande` o `clasico`), `letra` (`inter`, `dm` o `mono`), `color` (tinta, cian, azul, verde, violeta, naranja o `#rrggbb`), `portada` (`ninguna`, `cielo` u `oscura`) y `tamano_logo` (de 24 a 96) |
+| `con_firma` | Si lleva la firma al pie |
 | `notas`, `titulo` | Notas al pie; el título, en las propuestas |
+| `bloques` | Solo propuestas: la hoja, en orden. Al editar, sustituyen a todos los de antes |
+| `secciones` | Las del pie, cada una con `titulo` y `texto` (hasta 8000): términos y condiciones, garantía, información legal, política de devoluciones, confidencialidad… Al crear, si no las mandas, los términos de Mi negocio. Al editar, sustituyen a todas |
 | `proyecto`, `espacio` | A qué van. El espacio pone sus datos fiscales si el cliente factura con varias empresas |
+
+Cada bloque lleva su `tipo`, su `titulo` (si no lo dices, el de siempre) y lo suyo:
+
+| `tipo` | Qué lleva |
+|---|---|
+| `introduccion`, `contenido` | `texto` |
+| `imagen` | `imagen` y `pie` |
+| `cifras` | `elementos` con `valor`, `titulo` y `texto` |
+| `objetivos`, `alcance` | `elementos` con `titulo` y `texto` |
+| `calendario` | `elementos` con `cuando`, `titulo` y `texto` |
+| `equipo` | `elementos` con `nombre`, `cargo` y `texto` |
+| `testimonios` | `elementos` con `texto` (la cita), `nombre` y `cargo` |
+| `trabajos` | `elementos` con `titulo`, `texto` e `imagen` |
+| `galeria` | `elementos` con `imagen` y `pie` |
+| `precio` | Nada más: enseña las líneas y el total. Solo va uno, y si falta se pone al final |
+
+Una `imagen` es el id de un archivo ya subido: `subir_archivo` con `para` en `biblioteca` te lo da, y `ver_archivos` lista los que hay. Para cambiar un bloque, lee los de `ver_documento`, cambia lo que toque y devuélvelos todos. Un texto que no cabe da error: no se corta.
 
 El total sale así: líneas menos descuento es la base; más impuesto, menos retención, más envío. Es la misma cuenta que hacen las apps.
 
@@ -484,6 +519,7 @@ Cada proyecto tiene una clave (`WEB`) y cada tarea, su número dentro de él (`W
 | `estado` | `pendiente` (por defecto), `en_curso`, `en_pausa` o `completado` |
 | `moneda`, `presupuesto`, `tarifa` | Lo acordado, y lo que vale su hora. Por defecto, la moneda del cliente y la tarifa del negocio |
 | `inicio`, `entrega`, `descripcion` | Fechas y de qué va |
+| `avisos` | Cuándo avisa la app al cliente al cambiar una tarea: `manual` (por defecto), `al_completar`, `cada_cambio` o `resumen_diario`. Solo si el dueño lo pide |
 | `etapas` | Sus nombres, en orden. Al editar, las que conservan el nombre siguen como estaban |
 | `plantilla` | Al crear: `web`, `app`, `marca`, `marketing`, `mantenimiento` o `en_blanco`. Pone sus etapas y sus primeras tareas |
 | `tareas` | Al crear: los títulos de sus primeras tareas, en vez de las de la plantilla |
@@ -507,7 +543,9 @@ Cada proyecto tiene una clave (`WEB`) y cada tarea, su número dentro de él (`W
 | `inicio`, `vence`, `descripcion` | Fechas y detalle |
 | `lista` | Sus pasos: `[{ "texto": "…", "hecho": false }]` (`texto` y `hecho`). Al editar, sustituye a la de antes |
 | `precio_fijo` | Si se cobra a precio cerrado. Con él, sus horas se cuentan pero no suman dinero |
-| `tarifa` | Solo si no es la del proyecto |
+| `tarifa`, `moneda` | Solo si no son las del proyecto |
+| `repeticion` | `nunca`, `diaria`, `semanal`, `quincenal` o `mensual`. Al pasarla a `hecho` se crea la siguiente, con su fecha |
+| `avisos` | Como en el proyecto. `manual` usa lo que diga el proyecto. Cambiar una tarea desde aquí no avisa al cliente |
 | `espacio` | Solo si no tiene proyecto |
 
 ### Horas
@@ -545,12 +583,16 @@ Notas, guías, briefs y actas, en Markdown.
 | `version` | La que dio `ver_pagina`. Si la página cambió desde entonces, no se guarda: vuelve a leerla |
 | `anadir` | Markdown para escribir al final, sin tocar lo demás |
 | `quitar_bloques` | `true` si el contenido nuevo quita a propósito imágenes, archivos o enlaces |
-| `favorita` | `true` o `false` |
+| `favorita`, `fijada` | `true` o `false`. Fijada sale en el Inicio de la app |
+| `icono`, `resumen`, `portada` | Un emoji, una línea y un color `#rrggbb` |
+| `bloques` | Lo que Markdown no lleva: `cifras`, `objetivos`, `alcance`, `calendario`, `equipo`, `testimonios`, `trabajos` y `galeria`, con sus `elementos` como en las propuestas; `video` y `enlace_web`, con `enlace` y `texto`; e `indice` |
 | `madre`, `proyecto`, `cliente`, `espacio` | De qué cuelga y a qué pertenece. Una subpágina nueva toma lo de su madre |
 
 Dentro del texto, una clave (`WEB-12`), un número de documento (`FAC-2026-0001`) o `[[otra página]]` se leen como enlaces.
 
 En el contenido hay líneas como `{{bloque:mblk_1 imagen · El logo}}`: son imágenes, PDF, vídeos y enlaces que no caben en Markdown. **Devuélvelas tal cual** en su sitio para conservarlas. Para poner una imagen o un PDF nuevo, `subir_archivo` con `para` en `pagina`.
+
+Un bloque nuevo de `bloques` va donde el texto diga `{{nuevo:1}}`, `{{nuevo:2}}`… (el número es su orden en la lista); los que no nombres, al final. Para cambiar uno que ya está, mira `bloques_visuales` en `ver_pagina` y manda el bloque entero con su id en `bloque`: se queda en su sitio.
 
 ## Dinero
 
@@ -564,7 +606,7 @@ Gastos, proveedores y cómo va el mes. Las sumas van en la moneda principal del 
 - `editar_proveedor`: `proveedor` y `cambios` (`nombre`, `web` y `categoria`).
 - `ver_categorias`: las categorías, con las archivadas al final.
 - `guardar_categoria`: con `nombre` crea una; con `categoria` cambia la que ya hay. `color` (`cian`, `azul`, `violeta`, `naranja`, `verde`, `dorado`, `rojo` o `gris`) y `archivada`.
-- `resumen_dinero`: `mes` (`AAAA-MM`; por defecto, este). Lo cobrado, lo gastado por categoría, lo que queda, lo que falta por cobrar con lo vencido, y los gastos de cada mes que aún no se han apuntado. Pide también `documentos:leer`.
+- `resumen_dinero`: `mes` (`AAAA-MM`; por defecto, este). Lo cobrado, lo gastado por categoría, lo que queda, lo que falta por cobrar con lo vencido, los gastos de cada mes que aún no se han apuntado y lo que suman al mes los que se repiten. Pide también `documentos:leer`.
 
 | Campo | Qué es |
 |---|---|
@@ -573,6 +615,7 @@ Gastos, proveedores y cómo va el mes. Las sumas van en la moneda principal del 
 | `proveedor`, `web_proveedor` | A quién se le pagó. Se crea solo si no existe; con su web sale su logo |
 | `categoria` | Una que exista, por su nombre. Si no la dices, la de su proveedor |
 | `fecha`, `forma`, `notas` | Por defecto, hoy. La forma: Tarjeta, Zelle, Pago Móvil, Transferencia… |
+| `repeticion` | `unico` (por defecto), `semanal`, `mensual`, `trimestral` o `anual` |
 | `espacio` | De qué espacio es |
 
 **El recibo:** apunta primero el gasto y luego súbelo con `subir_archivo`, `para` en `recibo` y el id del `gasto`. Vale una imagen o un PDF. Subir otro sustituye al que hubiera; `quitar_archivo` lo quita.
@@ -581,7 +624,9 @@ Gastos, proveedores y cómo va el mes. Las sumas van en la moneda principal del 
 
 - `ver_ajustes`: los datos del negocio, cómo factura, la voz de su marca, sus formas de cobro y lo que falta por completar.
 - `editar_ajustes`: parámetro `cambios`. Cambia los documentos nuevos; los que ya existen siguen igual.
-- `crear_forma_de_cobro`: `metodo` (`pago_movil`, `transferencia`, `zelle`, `binance`, `usdt`, `wise`, `paypal`, `efectivo` u `otro`), `nombre`, `datos` (cada uno con `dato` y `valor`) y `enlace`. **Se añade, pero no sale en ninguna factura** hasta que el dueño la elija en la app.
+- `crear_forma_de_cobro`: `metodo` (`transferencia`, `pago_movil`, `stripe`, `tarjeta`, `paypal`, `zelle`, `binance`, `usdt`, `cripto`, `wise`, `revolut`, `efectivo`, `cheque` u `otro`), `nombre`, `datos` (cada uno con `dato` y `valor`) y `enlace`. **Se añade, pero no sale en ninguna factura** hasta que el dueño la elija en la app.
+- `ver_biblioteca`: las secciones y los bloques guardados, y las plantillas de documento del dueño. Míralas antes de redactar unas condiciones.
+- `guardar_en_biblioteca`: una sección (`titulo`, `texto` y `categoria`: `Términos`, `Pagos`, `Entrega`, `Garantía`, `Legal` u `Otros`) o un `bloque` de propuesta con su `titulo`. Con `id` cambia lo que ya hay.
 - `ver_espacios`: con `archivados` en `true`, también los archivados.
 - `guardar_espacio`: con `espacio` cambia uno; sin él, crea otro con los `datos` (hacen falta `clave` y `nombre`).
 - `ver_archivos`: filtra por `tipo` (`imagen`, `video`, `audio` o `pdf`), por `de` (`biblioteca`, `marcas`, `publicaciones`, `catalogo`, `gastos`, `paginas` o `documentos`) y con `buscar`. Con `id` da un enlace de una hora a ese archivo.
@@ -596,11 +641,14 @@ Gastos, proveedores y cómo va el mes. Las sumas van en la moneda principal del 
 | `impuesto_automatico`, `impuesto_nombre`, `impuesto_tasa` | El impuesto que se añade solo, en % |
 | `nota_al_pie`, `terminos` | Lo que lleva cada documento nuevo |
 | `voz`, `pautas` | Cómo habla la marca del estudio y sus pautas de diseño |
+| `colores` | Su paleta, hasta 8, cada uno con `nombre` y `color`. Sustituye a la de antes |
+| `letra_titulos`, `letra_textos` | `inter`, `dm-sans`, `poppins`, `montserrat`, `outfit`, `space-grotesk`, `nunito`, `playfair` o `fraunces` |
 
 | Dato de un espacio | Qué es |
 |---|---|
 | `clave`, `nombre` | La clave va de 2 a 4 letras o números |
 | `dentro_de`, `grupo` | De qué espacio es una subdivisión, y con cuáles se ve junto |
+| `icono`, `moneda` | Uno de los iconos de las marcas, y la moneda de su tarifa y su presupuesto |
 | `color` | `azul`, `verde`, `turquesa`, `ambar`, `morado`, `rosa`, `naranja` o `gris` |
 | `factura`, `interno` | Si se factura desde la app y si es trabajo propio |
 | `tarifa`, `presupuesto_mensual` | Su tarifa por hora y su tope de gasto al mes |
@@ -629,8 +677,8 @@ El `portal` se nombra por su nombre, el de su cliente, el de su marca o su id.
 - `enviar_mensaje`: `portal`, `texto` y `confirmado`. El `hilo` es `general`, `publicacion`, `peticion`, `anuncio`, `trabajo` o `reunion`; si no es el general, con su `id`.
 - `crear_peticiones`: `peticiones`, de 1 a 20. `editar_peticion`: `id` y `cambios`.
 - `marcar_entregas_vistas`: las `ids` que digas o todas.
-- `guardar_anuncio`: `tipo` (`aviso`, `avance`, `entrega`, `hito` o `resultados`), `titulo`, `texto`, `enlace` y `fijado`. Con `id` cambia uno.
-- `guardar_reporte`: el `dia`, sus `lineas` (`titulo`, `estado`, `minutos`, `categoria` y `detalle`), los `bloqueos` y las `notas`. `editar_trabajo` cambia una línea. El `estado` es `planificada`, `en_curso` o `hecha`.
+- `guardar_anuncio`: `tipo` (`aviso`, `avance`, `entrega`, `hito` o `resultados`), `titulo`, `texto`, `enlace` y `fijado`. Con `avisar` y `avisar_el` (`AAAA-MM-DD HH:MM`, hora de Venezuela) se ve y se avisa ese día. Con `id` cambia uno.
+- `guardar_reporte`: el `dia`, sus `lineas` (`titulo`, `estado`, `minutos`, `categoria`, `detalle` y `enlace`), los `bloqueos` y las `notas`. `editar_trabajo` cambia una línea. El `estado` es `planificada`, `en_curso` o `hecha`.
 - `guardar_recurso`: un enlace, con su `tipo` (`enlace`, `documento`, `video`, `fotos` o `archivo`), `categoria` y `descripcion`. Un archivo, con `subir_archivo` y `para` en `recurso_portal`.
 - `guardar_reunion`: `tema`, `cuando` (`AAAA-MM-DD HH:MM`, hora de Venezuela), `modo` (`videollamada`, `llamada` o `en_persona`), `duracion` en minutos, `enlace`, `lugar`, `notas` y `respuesta`. Con `id` y `estado` (`pedida`, `confirmada`, `hecha`, `cancelada` o `rechazada`) responde a la que pidió el cliente. Cancelarla no le avisa: díselo con `enviar_mensaje`.
 - `guardar_cifras`: `mes`, `red` (`total` o una red: `instagram`, `facebook`, `tiktok`, `youtube`, `linkedin`, `web`, `google`, `email` u `otro`) y `cifras`: `alcance`, `impresiones`, `interacciones`, `seguidores`, `seguidores_nuevos`, `clics`, `contactos`, `publicaciones`, `ventas` e `inversion`. Guardar el total avisa siempre, así que pide `avisar`.
@@ -868,7 +916,7 @@ No lo prometas ni lo intentes:
 - **Entrar con OAuth** para aplicaciones de terceros. De momento, solo llaves.
 - **Avisos automáticos (webhooks)** cuando algo cambia. Usa `cambiadas_desde` cada cierto tiempo.
 - **Subir imágenes o vídeos por la API.** Solo el conector acepta archivos.
-- **Los anuncios de una campaña** (presupuesto, gasto y clics de cada uno). Se ven y se cambian solo en las apps del estudio, en el escritorio y en el teléfono.
+- **Elegir otra forma de cobro para un documento, o compartirlo con el cliente.** Lo hace el dueño en la app.
 - **Borrar por la API.**
 
 # Parte 4. El conector de cada cliente

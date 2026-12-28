@@ -12,11 +12,12 @@
 // Ventas, Trabajo, Páginas, Dinero, Mi negocio y el portal, cada una en su archivo y por la misma vía que las apps
 // (`comun.ts`). Lo que crea llega al escritorio y al teléfono en la siguiente sincronización; una
 // publicación entra como «Idea» o «Guion». Aprueba, programa, publica o borra solo con su permiso y
-// cuando el dueño lo pide (borrar, además, confirmado y con baja suave). Nunca termina una campaña ni
-// toca sus anuncios o lo gastado. Se despliega con verify_jwt = false: la dirección secreta es la llave.
+// cuando el dueño lo pide (borrar, además, confirmado y con baja suave). Nunca cambia un
+// documento emitido. Se despliega con verify_jwt = false: la dirección secreta es la llave.
 
 import { ALLOWED, BUCKET, FileFail, IMAGES, MAX_BYTES, VIDEOS, cleanName, extForMime, fileId, fromBase64, fromLink, mimeForName, objectPath, openTicket, pathOfUri, sealTicket, sha256, storageUri } from './archivos.ts';
 import { AJUSTES_SCOPE_TEXT, AJUSTES_TOOLS, ARCHIVOS_TOOLS, ESPACIOS_TOOLS, ajustes } from './ajustes.ts';
+import { ICONS, store } from './comun.ts';
 import type { Tool } from './comun.ts';
 import { DINERO_SCOPE_TEXT, DINERO_TOOLS, dinero } from './dinero.ts';
 import { PAGINAS_SCOPE_TEXT, PAGINAS_TOOLS, paginas } from './paginas.ts';
@@ -142,12 +143,13 @@ const PIECE_PROPS: Row = {
   hashtags: { type: 'string', description: 'Hashtags separados por espacios (si no, los de la marca).' },
   notas: { type: 'string', description: 'Notas para producir la pieza.' },
   enlace: { type: 'string', description: 'La dirección de la publicación ya en la red (https://…).' },
+  color: { type: 'string', description: 'El color de su portada en el calendario, en hexadecimal.' },
+  responsable: { type: 'string', description: 'Quién la hace (máx. 80).' },
 };
 /** `estado` cuando la conexión puede aprobar, programar y publicar. */
 const PUBLISH_STATE = { type: 'string', enum: Object.keys(STATUS), description: 'idea, guion, diseno, aprobado, programado o publicado. Pasar a aprobado, programado o publicado solo cuando el dueño lo pida.' };
 
 // Las marcas, con las claves que guardan el escritorio y el teléfono (`crm_brands.data`).
-const BRAND_ICONS = ['briefcase', 'rocket', 'megaphone', 'heart', 'star', 'bulb', 'globe', 'house', 'persons', 'shield', 'bolt', 'palette', 'code', 'book', 'chart', 'box', 'phone', 'wallet', 'flag', 'sparkles', 'tag', 'display', 'money', 'calendar', 'picture', 'wrench', 'thumbs', 'pin'];
 const BRAND_PROPS: Row = {
   nombre: { type: 'string', description: 'El nombre de la marca (máx. 80).' },
   usuario: { type: 'string', description: 'Su usuario en redes, con @ (p. ej. @cerofiao).' },
@@ -164,7 +166,8 @@ const BRAND_PROPS: Row = {
   colores: { type: 'object', properties: { principal: { type: 'string' }, secundario: { type: 'string' }, acento: { type: 'string' } }, additionalProperties: false, description: 'En hexadecimal: #1d2126.' },
   tipografia: { type: 'string' },
   pautas: { type: 'string', description: 'Pautas de diseño: qué imágenes, qué evitar.' },
-  icono: { type: 'string', enum: BRAND_ICONS, description: 'Un icono para reconocerla en la app.' },
+  icono: { type: 'string', enum: ICONS, description: 'Un icono para reconocerla en la app.' },
+  espacio: { type: 'string', description: 'Su espacio: clave, nombre o id. Vacío la deja sin espacio. Al cambiarlo se lleva sus campañas y publicaciones.' },
 };
 
 // Las campañas, con las claves que guardan el escritorio y el teléfono (`crm_campaigns.data`).
@@ -175,7 +178,7 @@ const CAMPAIGN_PLATFORMS: Record<string, string> = { meta: 'meta', google: 'goog
 const CAMPAIGN_PLATFORM_NAME: Record<string, string> = { meta: 'Meta Ads', google: 'Google Ads', tiktok: 'TikTok Ads', linkedin: 'LinkedIn Ads', organic: 'Orgánica', other: 'Otra' };
 const CAMPAIGN_KINDS: Record<string, string> = { pago: 'paid', organica: 'organic', mixta: 'mixed', lanzamiento: 'launch', siempre_activa: 'evergreen', testing: 'testing' };
 const BUDGET_TYPES: Record<string, string> = { diario: 'daily', total: 'lifetime' };
-const AD_STATUS: Record<string, string> = { borrador: 'draft', activo: 'active', pausado: 'paused', terminado: 'ended' };
+const AD_STATUS: Record<string, string> = { borrador: 'draft', activo: 'active', pausado: 'paused', terminado: 'done' };
 const CHANNELS = ['instagram', 'tiktok', 'facebook', 'youtube', 'linkedin', 'whatsapp'];
 const CURRENCIES = ['USD', 'EUR', 'USDT', 'VES'];
 const CAMPAIGN_COLORS = ['#00b8d4', '#0071bc', '#8e5bd6', '#1f9d46', '#f97316', '#d9a406', '#e0352b', '#1d2126'];
@@ -211,6 +214,10 @@ const CAMPAIGN_AD_PROPS: Row = {
   coste_visita_destino: { type: 'number', description: 'Coste por visita a página de destino.' },
   visitas_destino: { type: 'number', description: 'Visitas a página de destino.' },
   compras: { type: 'number', description: 'Compras generadas.' },
+  publicacion: { type: 'string', description: 'El id de la publicación que promociona. Vacío la suelta.' },
+  enlace: { type: 'string', description: 'A dónde lleva, si no es al enlace de la campaña (https://…).' },
+  tipo_presupuesto: { type: 'string', enum: Object.keys(BUDGET_TYPES), description: 'diario o total.' },
+  atribucion: { type: 'string', description: 'Configuración de atribución.' },
   notas: { type: 'string', description: 'Notas del anuncio (máx. 1000).' },
 };
 const CAMPAIGN_MONTH_PROPS: Row = {
@@ -250,18 +257,24 @@ const CAMPAIGN_PROPS: Row = {
   metricas: { type: 'object', properties: CAMPAIGN_META_PROPS, additionalProperties: false, description: 'Métricas agregadas de rendimiento (Meta Ads / plataforma). Solo cambia las que mandes.' },
   anuncios: { type: 'array', maxItems: 40, items: { type: 'object', properties: CAMPAIGN_AD_PROPS, required: ['nombre'], additionalProperties: false }, description: 'Anuncios de la campaña con sus métricas. Actualiza los existentes por id o nombre y añade los nuevos.' },
   mensual: { type: 'array', maxItems: 36, items: { type: 'object', properties: CAMPAIGN_MONTH_PROPS, required: ['mes'], additionalProperties: false }, description: 'Evolución mensual (gastado, resultados, coste por resultado).' },
+  color: { type: 'string', description: 'En hexadecimal: #00b8d4. Si no, el que toque.' },
+  icono: { type: 'string', enum: ICONS, description: 'Un icono para reconocerla en la app.' },
   notas: { type: 'string', description: 'Notas para el equipo (máx. 4000).' },
 };
 
 const ID_PROP = { type: 'string', description: 'El id de la publicación.' };
+/** Las versiones del logo del estudio (`LOGO_SLOTS`). */
+const LOGO_SLOTS: Row = { principal: 'main', fondo_oscuro: 'light', icono: 'icon', un_color: 'mono' };
 /** Adónde va un archivo y de dónde sale. */
 const DEST_PROPS: Row = {
-  para: { type: 'string', enum: ['logo_marca', 'recurso_marca', 'publicacion', 'servicio', 'recibo', 'pagina', 'recurso_portal', 'biblioteca'], description: 'logo_marca: el logo de una marca. recurso_marca: una imagen más de la marca (fotos, capturas, versiones del logo). publicacion: la imagen o el vídeo de una publicación del calendario. servicio: la foto de un servicio del catálogo (sale junto a su línea en los documentos). recibo: el recibo de un gasto (imagen o PDF). pagina: una imagen o un PDF al final de una página. recurso_portal: un archivo para un cliente, en los recursos de su portal (lo ve él). biblioteca: un archivo suelto en Mi negocio › Archivos.' },
+  para: { type: 'string', enum: ['logo_marca', 'recurso_marca', 'publicacion', 'servicio', 'recibo', 'pagina', 'recurso_portal', 'logo_cliente', 'logo_negocio', 'documento_marca', 'biblioteca'], description: 'logo_cliente: el logo de un cliente de Ventas. logo_negocio: el logo del estudio, el que sale en sus documentos (o una de sus versiones). documento_marca: un archivo en los documentos de marca del estudio. logo_marca: el logo de una marca. recurso_marca: una imagen más de la marca (fotos, capturas, versiones del logo). publicacion: la imagen o el vídeo de una publicación del calendario. servicio: la foto de un servicio del catálogo (sale junto a su línea en los documentos). recibo: el recibo de un gasto (imagen o PDF). pagina: una imagen o un PDF al final de una página. recurso_portal: un archivo para un cliente, en los recursos de su portal (lo ve él). biblioteca: un archivo suelto en Mi negocio › Archivos.' },
   marca: { type: 'string', description: 'Para logo_marca y recurso_marca: la marca, por su id o su nombre.' },
   publicacion: { type: 'string', description: 'Para publicacion: el id de la publicación.' },
   servicio: { type: 'string', description: 'Para servicio: el servicio del catálogo, por su id o su nombre.' },
   gasto: { type: 'string', description: 'Para recibo: el id del gasto.' },
   pagina: { type: 'string', description: 'Para pagina: la página, por su id o su título.' },
+  cliente: { type: 'string', description: 'Para logo_cliente: el cliente, por su id, su correo o su nombre.' },
+  version: { type: 'string', enum: Object.keys(LOGO_SLOTS), description: 'Para logo_negocio: principal (por defecto, el de los documentos), fondo_oscuro, icono o un_color.' },
   portal: { type: 'string', description: 'Para recurso_portal: el portal del cliente, por su nombre o su id.' },
   avisar: { type: 'boolean', description: 'Para recurso_portal: true solo si el dueño quiere que al cliente le llegue el aviso.' },
   titulo: { type: 'string', description: 'Para recurso_marca, pagina y recurso_portal: cómo se llama (si no, el nombre del archivo).' },
@@ -269,7 +282,7 @@ const DEST_PROPS: Row = {
   portada: { type: 'boolean', description: 'Para publicacion: si es la imagen que se enseña en el calendario. Por defecto, solo si aún no tiene ninguna.' },
 };
 /** Las partes en las que se puede dejar un archivo. */
-const UPLOADS = ['marcas:escribir', 'publicaciones:escribir', 'catalogo:escribir', 'gastos:escribir', 'paginas:escribir', 'portal:escribir', 'archivos:escribir'];
+const UPLOADS = ['marcas:escribir', 'publicaciones:escribir', 'catalogo:escribir', 'gastos:escribir', 'paginas:escribir', 'portal:escribir', 'archivos:escribir', 'clientes:escribir', 'ajustes:escribir'];
 const METRIC_PROPS: Row = Object.fromEntries(['alcance', 'me_gusta', 'comentarios', 'guardados', 'compartidos', 'clics', 'seguidores'].map((k) => [k, { type: 'number', description: 'Un número entero, 0 o más.' }]));
 
 const TOOLS: Tool[] = [
@@ -368,7 +381,7 @@ const TOOLS: Tool[] = [
   {
     name: 'subir_archivo',
     scopes: UPLOADS,
-    description: 'Sube una imagen, un vídeo o un documento y lo deja donde toca: el logo o una imagen de una marca, la imagen o el vídeo de una publicación, la foto de un servicio del catálogo, el recibo de un gasto, una página, los recursos del portal de un cliente o la biblioteca de archivos. Trae el archivo de un enlace https público (también de Google Drive o Dropbox compartido con «cualquiera con el enlace», o de lo que exporta Canva) o en base64 si es pequeño (hasta 8 MB). Para archivos de tu equipo, usa pedir_subida. Tope: 50 MB.',
+    description: 'Sube una imagen, un vídeo o un documento y lo deja donde toca: el logo o una imagen de una marca, la imagen o el vídeo de una publicación, la foto de un servicio del catálogo, el recibo de un gasto, una página, los recursos del portal de un cliente, el logo de un cliente o del estudio, o la biblioteca de archivos. Trae el archivo de un enlace https público (también de Google Drive o Dropbox compartido con «cualquiera con el enlace», o de lo que exporta Canva) o en base64 si es pequeño (hasta 8 MB). Para archivos de tu equipo, usa pedir_subida. Tope: 50 MB.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -499,6 +512,12 @@ export function pick(list: Row[], key: unknown, what: string): Row {
 let seq = 0;
 export const newId = () => `mpst_${Date.now().toString(16)}_${(seq++ + Math.floor(Math.random() * 0xffffff)).toString(16)}`;
 
+/** Un color `#rrggbb`, o el aviso. */
+function hexOf(v: unknown): string {
+  if (!/^#[0-9a-fA-F]{6}$/.test(String(v))) throw new Fail(`El color «${String(v)}» tiene que ir en hexadecimal (#1d2126).`);
+  return String(v).toLowerCase();
+}
+
 /** Valida y traduce; `prev` es la fila de antes cuando se edita (solo cambia lo que viene). */
 export function toPost(p: Row, brands: Row[], campaigns: Row[], prev?: Row, conn: Conn = STUDIO): Row {
   const has = (k: string) => Object.prototype.hasOwnProperty.call(p, k);
@@ -541,6 +560,8 @@ export function toPost(p: Row, brands: Row[], campaigns: Row[], prev?: Row, conn
   if (has('copy_facebook')) d.copyFb = text(p.copy_facebook, 5000);
   if (has('notas')) d.notes = text(p.notas, 2000);
   if (has('hashtags')) d.hashtags = text(p.hashtags, 600);
+  if (has('responsable')) d.assignee = text(p.responsable, 80);
+  if (has('color')) d.color = hexOf(p.color);
   if (has('enlace')) {
     const link = text(p.enlace, 500);
     if (link && !/^https?:\/\//i.test(link)) throw new Fail(`«${link}» no es un enlace https://…`);
@@ -548,7 +569,7 @@ export function toPost(p: Row, brands: Row[], campaigns: Row[], prev?: Row, conn
   }
   if (!prev) {
     d.hashtags ??= String(brand?.data?.hashtags ?? '');
-    d.color = '#00b8d4';
+    d.color ||= '#00b8d4';
     d.origin = 'claude';
     if (conn.id !== STUDIO.id) d.originName = conn.name;
     for (const k of ['campaignId', 'pillar', 'visualScript', 'copyIg', 'copyFb', 'notes', 'url', 'assignee', 'assetUrl']) d[k] ??= '';
@@ -561,6 +582,7 @@ export function toPost(p: Row, brands: Row[], campaigns: Row[], prev?: Row, conn
   return { id, title: d.title, brand_id: d.brandId, campaign_id: d.campaignId ?? '', status: d.status, date: d.date, data: d };
 }
 
+const iconOf = (v: unknown) => (ICONS.includes(String(v)) ? `i:${v}` : '');
 const HEX = /^#[0-9a-fA-F]{6}$/;
 export const newBrandId = () => `mbrd_${Date.now().toString(16)}_${(seq++ + Math.floor(Math.random() * 0xffffff)).toString(16)}`;
 
@@ -604,7 +626,7 @@ export function toBrand(p: Row, prev?: Row, order = 0): Row {
     }
     d.colors = colors;
   }
-  if (has('icono')) d.icon = p.icono && BRAND_ICONS.includes(p.icono) ? `i:${p.icono}` : '';
+  if (has('icono')) d.icon = iconOf(p.icono);
   if (!prev) {
     d.colors ??= { primary: '#1d2126', secondary: '#00b8d4', accent: '#1f9d46' };
     d.cadence ??= 3;
@@ -676,6 +698,20 @@ function parseCampaignAd(raw: Row, prev?: Row): Row {
   if (has('coste_visita_destino')) a.costPerLpv = round4(raw.coste_visita_destino);
   if (has('visitas_destino')) a.landingPageViews = intVal(raw.visitas_destino);
   if (has('compras')) a.purchases = intVal(raw.compras);
+  if (has('publicacion')) {
+    if (raw.publicacion && !ID.test(String(raw.publicacion))) throw new Fail(`«${raw.publicacion}» no es el id de una publicación.`);
+    a.postId = raw.publicacion || '';
+  }
+  if (has('enlace')) {
+    const link = text(raw.enlace, 500);
+    if (link && !/^https?:\/\//i.test(link)) throw new Fail(`«${link}» no es un enlace https://…`);
+    a.url = link;
+  }
+  if (has('tipo_presupuesto')) {
+    if (raw.tipo_presupuesto && !BUDGET_TYPES[norm(raw.tipo_presupuesto)]) throw new Fail(`El tipo de presupuesto tiene que ser: ${Object.keys(BUDGET_TYPES).join(', ')}.`);
+    a.budgetType = raw.tipo_presupuesto ? BUDGET_TYPES[norm(raw.tipo_presupuesto)] : '';
+  }
+  if (has('atribucion')) a.attribution = text(raw.atribucion, 200);
   if (has('notas')) a.notes = text(raw.notas, 1000);
   if (a.results > 0 && !a.leads) a.leads = a.results;
   return a;
@@ -794,9 +830,12 @@ export function toCampaign(p: Row, brands: Row[], prev?: Row, count = 0): Row {
         if (idx >= 0) cur[idx] = parseCampaignAd(raw, cur[idx]);
         else cur.push(parseCampaignAd(raw));
       }
+      // Lo que sube o baja un anuncio sube o baja el total, que nunca es menos que ellos (`put_ad`).
+      const sum = (ads: Row[]) => ads.reduce((s, a) => s + (Number(a.spent) || 0), 0);
+      const before = sum(Array.isArray(d.ads) ? d.ads : []);
       d.ads = cur;
-      const adsSpent = round2(cur.reduce((s, a) => s + (Number(a.spent) || 0), 0));
-      if (!has('gastado') && adsSpent > (Number(d.spent) || 0)) d.spent = adsSpent;
+      if (!has('gastado')) d.spent = round2((Number(d.spent) || 0) - before + sum(cur));
+      d.spent = round2(Math.max(Number(d.spent) || 0, sum(cur)));
     }
   }
   if (has('mensual')) {
@@ -823,9 +862,11 @@ export function toCampaign(p: Row, brands: Row[], prev?: Row, count = 0): Row {
     d.monthly = [...byMonth.values()].sort((a, b) => String(a.month).localeCompare(String(b.month)));
   }
   if (has('notas')) d.notes = text(p.notas, 4000);
+  if (has('color')) d.color = hexOf(p.color);
+  if (has('icono')) d.icon = iconOf(p.icono);
   if (!prev) {
     d.currency ??= 'USD';
-    d.color = CAMPAIGN_COLORS[count % CAMPAIGN_COLORS.length];
+    d.color ||= CAMPAIGN_COLORS[count % CAMPAIGN_COLORS.length];
     d.origin = 'claude';
     for (const k of ['goal', 'notes']) d[k] ??= '';
     d.budget ??= 0;
@@ -873,7 +914,7 @@ async function detail(c: Row, brands: Row[], campaigns: Row[]) {
   return {
     id: c.id, marca: brands.find((b) => b.id === c.brand_id)?.name ?? null, titulo: c.title, fecha: c.date, hora: d.time ?? null, formato: d.format,
     papel: ROLE_NAME[d.role] ?? d.role, categoria: d.category, pilar: d.pillar || null, campana: campaigns.find((x) => x.id === c.campaign_id)?.name ?? null,
-    etapa: STATUS[c.status] ?? c.status, guion: d.visualScript || null, copy: d.copyIg || null, copy_facebook: d.copyFb || null, hashtags: d.hashtags || null, notas: d.notes || null,
+    etapa: STATUS[c.status] ?? c.status, guion: d.visualScript || null, copy: d.copyIg || null, copy_facebook: d.copyFb || null, hashtags: d.hashtags || null, notas: d.notes || null, color: d.color || null, responsable: d.assignee || null,
     enlace: d.url || null, resultados: metrics, origen: d.origin ?? 'estudio',
     portal_content_id: d.portalContentId || null,
     respuesta_cliente: d.clientVerdict ? { veredicto: d.clientVerdict, nota: d.clientNote || null } : null,
@@ -906,6 +947,8 @@ interface Target {
   spaceId?: string;
   /** El portal del cliente: el archivo va a su carpeta del bucket `portal`, sin fila en `crm_files`. */
   clientId?: string;
+  /** La versión del logo del estudio. */
+  slot?: string;
 }
 
 /** A qué ficha va un archivo, con el permiso que pide y los tipos que admite. */
@@ -952,11 +995,37 @@ async function targetOf(args: Row, conn: Conn): Promise<Target> {
       if (!p) throw new Fail(`No hay ningún portal activo «${String(args.portal ?? '')}». Mira ver_portales.`);
       return { para: 'recurso_portal', table: 'portal_resources', label: `los recursos del portal de «${p.name}»`, kind: 'portal_asset', types: ALLOWED, clientId: p.id };
     }
+    case 'logo_cliente': {
+      need(conn, 'clientes:escribir');
+      const c = STORE.find(await STORE.load('crm_customers'), args.cliente, 'cliente');
+      return { para: 'logo_cliente', table: 'crm_customers', id: c.id, label: `el logo de «${c.company || c.name}»`, kind: 'logo', types: IMAGES };
+    }
+    case 'logo_negocio': {
+      need(conn, 'ajustes:escribir');
+      const key = args.version ?? 'principal';
+      const slot = Object.prototype.hasOwnProperty.call(LOGO_SLOTS, key) ? LOGO_SLOTS[key] : '';
+      if (!slot) throw new Fail(`La versión tiene que ser: ${Object.keys(LOGO_SLOTS).join(', ')}.`);
+      return { para: 'logo_negocio', table: 'crm_settings', id: 'default', label: slot === 'main' ? 'el logo del estudio' : `el logo del estudio (${key.replace('_', ' ')})`, kind: 'logo', types: slot === 'main' ? INLINE : IMAGES, slot };
+    }
+    case 'documento_marca':
+      need(conn, 'ajustes:escribir');
+      return { para: 'documento_marca', table: 'crm_settings', id: 'default', label: 'los documentos de marca del estudio', kind: 'brand_asset', types: [...IMAGES, 'application/pdf'] };
     case 'biblioteca':
       need(conn, 'archivos:escribir');
       return { para: 'biblioteca', label: 'la biblioteca de archivos', kind: 'attachment', types: ALLOWED };
   }
-  throw new Fail('«para» tiene que ser logo_marca, recurso_marca, publicacion, servicio, recibo, pagina, recurso_portal o biblioteca.');
+  throw new Fail('«para» tiene que ser logo_marca, recurso_marca, publicacion, servicio, recibo, pagina, recurso_portal, logo_cliente, logo_negocio, documento_marca o biblioteca.');
+}
+
+/** El logo principal va dentro de los ajustes, como lo guarda la app (`read_logo`): por eso es pequeño. */
+const INLINE = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'];
+function checkInline(t: Target, mime: string, size: number) {
+  if (t.slot === 'main' && size >= (mime === 'image/svg+xml' ? 120_000 : 250_000)) throw new Fail('El logo principal va dentro de los documentos: súbelo de menos de 250 KB (o 120 KB si es SVG). Un PNG de 360 px de lado basta.');
+}
+function dataUrl(mime: string, bytes: Uint8Array): string {
+  let raw = '';
+  for (const b of bytes) raw += String.fromCharCode(b);
+  return `data:${mime};base64,${btoa(raw)}`;
 }
 
 function checkType(t: Target, mime: string) {
@@ -1035,6 +1104,27 @@ async function attach(t: Target, ref: Row, args: Row, bytes?: Uint8Array<ArrayBu
   }
   const uri = storageUri(ref.path);
   if (t.para === 'logo_marca') await patchData('crm_brands', t.id!, 'id,data,server_updated_at', (b) => ({ ...b.data, logo: uri }));
+  if (t.para === 'logo_cliente') await patchData('crm_customers', t.id!, 'id,data,server_updated_at', (c) => ({ ...c.data, logo: uri }));
+  if (t.para === 'logo_negocio' || t.para === 'documento_marca') {
+    let logo = '';
+    if (t.slot === 'main') {
+      let own = bytes;
+      if (!own) {
+        const dl = await storage(`object/${BUCKET}/${encPath(ref.path)}`);
+        if (!dl.ok) throw new Fail('El almacén no devolvió el archivo; vuelve a intentarlo.');
+        own = new Uint8Array(await dl.arrayBuffer()) as Uint8Array<ArrayBuffer>;
+      }
+      logo = dataUrl(ref.type, own);
+    }
+    // La misma entrada que `BrandFile::entry`.
+    const entry = { id: `mbf_${ref.id.slice(4)}`, fileId: ref.id, bucket: BUCKET, path: ref.path, name: ref.name, type: ref.type, size: ref.size, addedAt: new Date().toISOString() };
+    await patchData('crm_settings', 'default', 'id,data,server_updated_at', (s) => {
+      const mine = s.data?.brand ?? {};
+      if (logo) return { ...s.data, logo };
+      if (t.slot) return { ...s.data, brand: { ...mine, logos: { ...(mine.logos ?? {}), [t.slot]: entry } } };
+      return { ...s.data, brand: { ...mine, files: [entry, ...(Array.isArray(mine.files) ? mine.files : [])] } };
+    });
+  }
   if (t.para === 'servicio') await patchData('crm_catalog', t.id!, 'id,data,server_updated_at', (it) => ({ ...it.data, image: uri }));
   if (t.para === 'recibo') {
     let old: Row | null = null;
@@ -1072,6 +1162,7 @@ async function attach(t: Target, ref: Row, args: Row, bytes?: Uint8Array<ArrayBu
 async function storeFile(t: Target, conn: Conn, file: { bytes: Uint8Array<ArrayBuffer>; mime: string; name: string }, args: Row): Promise<Row> {
   checkType(t, file.mime);
   if (file.bytes.length > MAX_BYTES) throw new Fail('El archivo pasa de 50 MB.');
+  checkInline(t, file.mime, file.bytes.length);
   const id = fileId();
   const name = cleanName(file.name, file.mime);
   const path = pathFor(t, id, name, file.mime);
@@ -1083,6 +1174,7 @@ async function storeFile(t: Target, conn: Conn, file: { bytes: Uint8Array<ArrayB
 }
 
 const CTX = { rest, rpc, fail: (m: string) => new Fail(m), can, need, today, signed };
+const STORE = store(CTX);
 /** Las demás partes: cada una contesta a sus herramientas (y a `borrar` lo suyo). */
 const PARTS = [trabajo(CTX), paginas(CTX), dinero(CTX), ajustes(CTX), portal(CTX), ventas(CTX)];
 
@@ -1170,7 +1262,7 @@ async function runTool(name: string, args: Row, conn: Conn, reply: (body: string
       const d = b.data ?? {};
       const assets: Row[] = Array.isArray(d.assets) ? d.assets : [];
       return reply(JSON.stringify({
-        id: b.id, nombre: b.name || d.name, usuario: d.handle || null, sector: d.industry || null, tono: d.tone || null, publico: d.audience || null,
+        id: b.id, nombre: b.name || d.name, espacio: d.spaceId ? (await STORE.loadSpaces()).find((s) => s.id === d.spaceId)?.key ?? null : null, usuario: d.handle || null, sector: d.industry || null, tono: d.tone || null, publico: d.audience || null,
         pilares: String(d.pillars ?? '').split('\n').map((x: string) => x.trim()).filter(Boolean), hashtags: d.hashtags || null,
         grupos_hashtags: String(d.hashtagSets ?? '').split('\n').map((x: string) => x.trim()).filter(Boolean), cadencia: Number(d.cadence) || 0, seguidores: Number(d.followers) || 0,
         cta: d.cta || null, enlace: d.link || null, colores: { principal: d.colors?.primary || null, secundario: d.colors?.secondary || null, acento: d.colors?.accent || null },
@@ -1220,6 +1312,7 @@ async function runTool(name: string, args: Row, conn: Conn, reply: (body: string
       const rows: Row[] = [];
       const skipped: string[] = [];
       const errors: string[] = [];
+      const spaces = items.some((m: Row) => m?.espacio) ? await STORE.loadSpaces() : [];
       items.forEach((m: Row, i: number) => {
         const key = norm(m?.nombre);
         if (key && taken.has(key)) {
@@ -1229,6 +1322,7 @@ async function runTool(name: string, args: Row, conn: Conn, reply: (body: string
         try {
           const row = toBrand(m, undefined, brands.length + rows.length);
           if (conn.id !== STUDIO.id) row.data.originName = conn.name;
+          if (m.espacio) row.data.spaceId = STORE.findSpace(spaces, m.espacio).id;
           rows.push(row);
           taken.add(key);
         } catch (e) {
@@ -1248,8 +1342,26 @@ async function runTool(name: string, args: Row, conn: Conn, reply: (body: string
       if (!Object.keys(changes).length) throw new Fail('No mandaste ningún cambio.');
       if (changes.nombre && norm(changes.nombre) !== norm(prev.name) && brands.some((b) => b.id !== prev.id && norm(b.name) === norm(changes.nombre))) throw new Fail(`Ya hay otra marca llamada «${changes.nombre}».`);
       const next = toBrand(changes, prev);
+      const from = String(prev.data?.spaceId ?? '');
+      const to = changes.espacio === undefined ? from : changes.espacio ? STORE.findSpace(await STORE.loadSpaces(), changes.espacio).id : '';
+      if (to) next.data.spaceId = to;
+      else delete next.data.spaceId;
       const [saved] = await rest('crm_brands', `?id=eq.${q(prev.id)}`, { method: 'PATCH', body: { name: next.name, data: next.data }, headers: { prefer: 'return=representation' } });
-      return reply(`Actualizada: ${saved?.name ?? next.name} · id ${prev.id}`);
+      // Sus campañas y publicaciones guardan el espacio de la marca: van con ella.
+      let moved = 0;
+      if (to !== from) {
+        for (const table of ['crm_campaigns', 'crm_posts']) {
+          const kids: Row[] = await rest(table, `?brand_id=eq.${q(prev.id)}&${ALIVE}&select=id,data`);
+          for (const k of kids.filter((r) => String(r.data?.spaceId ?? '') === from)) {
+            await patchData(table, k.id, 'id,data,server_updated_at', (r) => {
+              const { spaceId: _s, ...rest_ } = r.data ?? {};
+              return to ? { ...rest_, spaceId: to } : rest_;
+            });
+            moved += 1;
+          }
+        }
+      }
+      return reply(`Actualizada: ${saved?.name ?? next.name} · id ${prev.id}${moved ? `. Cambian de espacio con ella ${moved} campañas y publicaciones` : ''}`);
     }
     case 'borrar_publicacion': {
       if (!ID.test(String(args.id))) throw new Fail('Ese id no es válido.');
@@ -1295,6 +1407,8 @@ async function runTool(name: string, args: Row, conn: Conn, reply: (body: string
         mensual: Array.isArray(d.monthly) ? d.monthly : [],
         plan: d.plan ?? null,
         publicaciones: posts.length,
+        color: d.color || null,
+        icono: String(d.icon ?? '').startsWith('i:') ? String(d.icon).slice(2) : null,
         notas: d.notes || null,
       }, null, 2));
     }
@@ -1386,7 +1500,7 @@ async function runTool(name: string, args: Row, conn: Conn, reply: (body: string
       const out = res.ok ? await res.json().catch(() => ({})) : {};
       if (!out.url) throw new Fail('El almacén no dio la dirección de subida; vuelve a intentarlo.');
       const ticket = await sealTicket(SECRET_KEY, {
-        c: conn.id, para: t.para, marca: args.marca ?? null, publicacion: args.publicacion ?? null, servicio: args.servicio ?? null, gasto: args.gasto ?? null, pagina: t.para === 'pagina' ? t.id : null, portal: t.clientId ?? null, avisar: args.avisar ?? null, titulo: args.titulo ?? null, nota: args.nota ?? null, portada: args.portada ?? null,
+        c: conn.id, para: t.para, marca: args.marca ?? null, publicacion: args.publicacion ?? null, servicio: args.servicio ?? null, gasto: args.gasto ?? null, pagina: t.para === 'pagina' ? t.id : null, portal: t.clientId ?? null, cliente: t.para === 'logo_cliente' ? t.id : null, version: args.version ?? null, avisar: args.avisar ?? null, titulo: args.titulo ?? null, nota: args.nota ?? null, portada: args.portada ?? null,
         id, path, name: cleanName(name, mime), mime, exp: Date.now() + 2 * 3600_000,
       });
       return reply(JSON.stringify({
@@ -1401,7 +1515,7 @@ async function runTool(name: string, args: Row, conn: Conn, reply: (body: string
     case 'terminar_subida': {
       const tk = await openTicket(SECRET_KEY, args.subida);
       if (tk.c !== conn.id) throw new Fail('Esa subida es de otra conexión.');
-      const t = await targetOf({ para: tk.para, marca: tk.marca, publicacion: tk.publicacion, servicio: tk.servicio, gasto: tk.gasto, pagina: tk.pagina, portal: tk.portal }, conn);
+      const t = await targetOf({ para: tk.para, marca: tk.marca, publicacion: tk.publicacion, servicio: tk.servicio, gasto: tk.gasto, pagina: tk.pagina, portal: tk.portal, cliente: tk.cliente, version: tk.version ?? undefined }, conn);
       const dir = tk.path.slice(0, tk.path.lastIndexOf('/'));
       const file = tk.path.slice(tk.path.lastIndexOf('/') + 1);
       const res = await storage(`object/list/${bucketOf(t)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prefix: dir, search: file, limit: 1 }) });
@@ -1412,6 +1526,7 @@ async function runTool(name: string, args: Row, conn: Conn, reply: (body: string
       try {
         checkType(t, mime);
         if (size > MAX_BYTES) throw new Fail('El archivo pasa de 50 MB.');
+        checkInline(t, mime, size);
       } catch (e) {
         await storage(`object/${bucketOf(t)}/${encPath(tk.path)}`, { method: 'DELETE' }).catch(() => undefined);
         throw e;
@@ -1424,6 +1539,7 @@ async function runTool(name: string, args: Row, conn: Conn, reply: (body: string
     }
     case 'quitar_archivo': {
       if (args.para === 'biblioteca') throw new Fail('Los archivos de la biblioteca se quitan desde Mi negocio › Archivos.');
+      if (['logo_cliente', 'logo_negocio', 'documento_marca'].includes(args.para)) throw new Fail('Ese logo o documento se quita en la app; para cambiarlo, sube otro.');
       if (args.para === 'recurso_portal') throw new Fail('Un recurso del portal se quita con borrar (tipo = recurso).');
       if (args.para === 'pagina') throw new Fail('Las imágenes de una página se quitan con editar_pagina: devuelve el contenido sin su línea {{bloque:…}}.');
       const t = await targetOf(args, conn);

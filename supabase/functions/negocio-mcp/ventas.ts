@@ -11,6 +11,7 @@
 // Nunca cambia un documento emitido, ni lo anula, ni lo borra.
 
 import { ALIVE, CURRENCIES, addDays, crmId, json, list as rowsOf, money, norm, nowIso, reply, round2, store, str, text, validDate } from './comun.ts';
+import { BLOCK_PROPS, bloques } from './bloques.ts';
 import type { Conn, Ctx, Row, Tool } from './comun.ts';
 
 export { CURRENCIES, crmId, money, round2 };
@@ -82,10 +83,14 @@ export function docStatus(doc: Row, today: string): string {
 
 // ── Documentos nuevos (`newDocFor` del teléfono) ──
 
-const DEFAULT_STYLE = { layout: 'bold', font: 'inter', accent: 'ink', cover: 'none', logoSize: 44 };
+const DEFAULT_STYLE = { layout: 'clean', font: 'inter', accent: 'ink', cover: 'none', logoSize: 44 };
 
 export function snapshotCustomer(c: Row | null): Row {
-  return { name: str(c?.name), company: str(c?.company), email: str(c?.email), phone: str(c?.phone), address: str(c?.address), taxId: str(c?.taxId), website: str(c?.website) };
+  // El país va al final de la dirección, si no estaba ya.
+  const country = str(c?.country).trim();
+  let address = str(c?.address);
+  if (country && !address.toLowerCase().includes(country.toLowerCase())) address = `${address}${address.trim() ? ', ' : ''}${country}`;
+  return { name: str(c?.name), company: str(c?.company), email: str(c?.email), phone: str(c?.phone), address, taxId: str(c?.taxId), website: str(c?.website) };
 }
 
 export function newDoc(s: Row, templates: Row[], type: string, customer: Row | null, today: string): Row {
@@ -93,7 +98,8 @@ export function newDoc(s: Row, templates: Row[], type: string, customer: Row | n
   const autoTax = Boolean(s.autoTax) && (type === 'invoice' || type === 'quote');
   const taxRate = Number.isFinite(Number(s.taxRate)) && s.taxRate !== '' && s.taxRate != null ? Number(s.taxRate) : 16;
   const terms = str(s.terms);
-  const style = { ...DEFAULT_STYLE, ...(s.style && typeof s.style === 'object' ? s.style : {}), ...(type === 'proposal' ? { cover: 'sky' } : {}) };
+  const style: Row = { ...DEFAULT_STYLE, ...(s.style && typeof s.style === 'object' ? s.style : {}) };
+  if (type === 'proposal' && style.layout && style.layout !== 'clean' && (style.cover || 'none') === 'none') style.cover = 'sky';
   return {
     id: crmId('doc'),
     type,
@@ -143,6 +149,27 @@ export function docCustomerWith(copy: Row, b: Row): Row {
   if (str(b.taxId).trim()) out.taxId = str(b.taxId).trim();
   if (str(b.address).trim()) out.address = str(b.address).trim();
   if (str(b.email).trim()) out.email = str(b.email).trim();
+  return out;
+}
+
+/** `[nombre]` en los textos pasa a ser el nombre del cliente (`substitute_customer_name`). */
+export function putName(d: Row): Row {
+  const first = str(d.customer?.name).trim().split(/\s+/)[0];
+  if (!first) return d;
+  const fix = (t: unknown) => str(t).replaceAll('[nombre]', first);
+  return { ...d, notes: fix(d.notes), ...(Array.isArray(d.blocks) ? { blocks: d.blocks.map((b: Row) => (typeof b.body === 'string' ? { ...b, body: fix(b.body) } : b)) } : {}) };
+}
+
+/** Lo de una plantilla guardada en la app (`apply_user_template`), con ids nuevos. */
+export function applyTemplate(d: Row, t: Row): Row {
+  const out: Row = { ...d };
+  const fresh = (list: unknown, prefix: string): Row[] => rowsOf(list).map((x) => ({ ...x, id: crmId(prefix) }));
+  if (str(t.title)) out.title = t.title;
+  if (Array.isArray(t.items)) out.items = fresh(t.items, 'itm').filter((x) => str(x.name).trim());
+  if (d.type === 'proposal' && Array.isArray(t.blocks)) out.blocks = fresh(t.blocks, 'blk').map((b) => (Array.isArray(b.items) ? { ...b, items: fresh(b.items, 'itm') } : b));
+  if (typeof t.notes === 'string') out.notes = t.notes;
+  if (Array.isArray(t.sections)) out.sections = fresh(t.sections, 'sec');
+  if (t.style && typeof t.style === 'object') out.style = { ...t.style };
   return out;
 }
 
@@ -218,7 +245,14 @@ const CUSTOMER_PROPS: Row = {
   rif: { type: 'string', description: 'Su RIF, NIF o número fiscal.' },
   web: { type: 'string', description: 'Su web.' },
   direccion: { type: 'string', description: 'Su dirección fiscal (máx. 400).' },
+  pais: { type: 'string', description: 'Su país (máx. 80). Sale al final de su dirección en los documentos.' },
   moneda: { type: 'string', enum: CURRENCIES, description: 'En qué moneda se le factura. Por defecto, USD.' },
+  impuesto_por_defecto: { type: ['number', 'null'], description: 'El impuesto en % que llevan sus documentos nuevos. null lo quita.' },
+  contactos: {
+    type: 'array', maxItems: 20,
+    items: { type: 'object', properties: { nombre: { type: 'string' }, cargo: { type: 'string' }, correo: { type: 'string' }, telefono: { type: 'string' }, principal: { type: 'boolean', description: 'El principal da su nombre, correo y teléfono a la ficha. Si no se dice, el primero.' } }, additionalProperties: false },
+    description: 'Las personas de ese cliente. Al editar, sustituyen a las de antes.',
+  },
   notas: { type: 'string', description: 'Notas internas (máx. 4000).' },
 };
 const LEAD_PROPS: Row = {
@@ -239,6 +273,8 @@ const LEAD_PROPS: Row = {
   nota_proximo: { type: 'string', description: 'Qué hacer ese día (máx. 300).' },
   marca: { type: 'string', description: 'La marca por la que llegó: su id o su nombre.' },
   campana: { type: 'string', description: 'La campaña por la que llegó: su id o su nombre.' },
+  publicacion: { type: 'string', description: 'El id de la publicación por la que llegó.' },
+  espacio: { type: 'string', description: 'Su espacio: clave, nombre o id. Si no, el de su marca.' },
 };
 const SERVICE_PROPS: Row = {
   nombre: { type: 'string', description: 'El nombre del servicio (máx. 120).' },
@@ -258,9 +294,17 @@ const LINE_PROPS: Row = {
     detalle: { type: 'string', description: 'El detalle de debajo (máx. 2000).' },
     cantidad: { type: 'number', description: 'Por defecto, 1.' },
     precio: { type: 'number', description: 'El precio de una unidad. Con servicio, si no se dice, el del catálogo.' },
+    unidad: { type: 'string', enum: Object.keys(UNITS), description: 'Cómo se cobra. Con servicio, si no se dice, la del catálogo.' },
+    imagen: { type: 'string', description: 'Su foto: el id de una imagen ya subida (mira ver_archivos). Vacío la quita. Con servicio, si no se dice, la del catálogo.' },
   },
   additionalProperties: false,
 };
+const RATE_SOURCES = ['BCV', 'Paralelo', 'Binance P2P', 'Acordada'];
+const LAYOUTS: Record<string, string> = { limpio: 'clean', titular_grande: 'bold', clasico: 'classic' };
+const FONTS = ['inter', 'dm', 'mono'];
+const COVERS: Record<string, string> = { ninguna: 'none', cielo: 'sky', oscura: 'deep' };
+const ACCENTS: Record<string, string> = { tinta: 'ink', cian: 'cyan', azul: 'blue', verde: 'green', violeta: 'violet', naranja: 'orange' };
+const nameOf = (map: Record<string, string>, v: unknown) => Object.keys(map).find((k) => map[k] === v) ?? (str(v) || null);
 const DOC_PROPS: Row = {
   tipo: { type: 'string', enum: Object.keys(DOC_TYPES) },
   cliente: { type: 'string', description: 'El cliente: su id, su correo o su nombre.' },
@@ -273,9 +317,27 @@ const DOC_PROPS: Row = {
   impuesto: { type: 'object', properties: { nombre: { type: 'string', description: 'IVA, IGV…' }, tasa: { type: 'number', description: 'En %.' } }, additionalProperties: false, description: 'Si no se dice, el de Mi negocio cuando está puesto que se añada solo.' },
   sin_impuesto: { type: 'boolean', description: 'true para que no lleve impuesto.' },
   retencion: { type: 'object', properties: { tasa: { type: 'number', description: 'En %.' }, sobre: { type: 'string', enum: ['base', 'impuesto'] } }, additionalProperties: false, description: 'Lo que retiene el cliente: un % de la base o del impuesto.' },
-  envio: { type: 'number', description: 'Gastos de envío.' },
+  envio: { type: 'number', description: 'Gastos de envío u otro cargo.' },
+  nombre_envio: { type: 'string', description: 'Cómo se llama ese cargo, si no es «Envío» (máx. 60).' },
+  equivalencia: {
+    type: ['object', 'null'],
+    properties: { moneda: { type: 'string', enum: CURRENCIES }, tasa: { type: 'number', description: 'Cuántas unidades de la moneda más débil vale 1 de la más fuerte. Para bolívares, cuántos Bs vale 1 USD.' }, fuente: { type: 'string', enum: RATE_SOURCES }, fecha: { type: 'string', description: 'De qué día es la tasa. Por defecto, la del documento.' } },
+    additionalProperties: false,
+    description: 'El total también en otra moneda, con la tasa que diga el dueño. null la quita.',
+  },
+  fecha_entrega: { type: 'string', description: 'Facturas: cuándo se entregó, AAAA-MM-DD. Vacío la quita.' },
+  datos_cliente: { type: 'array', maxItems: 10, items: { type: 'object', properties: { dato: { type: 'string' }, valor: { type: 'string' } }, required: ['dato', 'valor'], additionalProperties: false }, description: 'Más datos del cliente en este documento, como «Orden de compra». Sustituyen a los de antes.' },
+  diseno: {
+    type: 'object',
+    properties: { formato: { type: 'string', enum: Object.keys(LAYOUTS) }, letra: { type: 'string', enum: FONTS }, color: { type: 'string', description: 'tinta, cian, azul, verde, violeta, naranja o #rrggbb.' }, portada: { type: 'string', enum: Object.keys(COVERS) }, tamano_logo: { type: 'number', description: 'De 24 a 96.' } },
+    additionalProperties: false,
+    description: 'Cómo se ve la hoja. Solo cambia lo que mandes.',
+  },
+  con_firma: { type: 'boolean', description: 'Si lleva la firma al pie. Por defecto, sí.' },
   notas: { type: 'string', description: 'Notas al pie (máx. 4000).' },
   titulo: { type: 'string', description: 'Propuestas: el título (máx. 160).' },
+  bloques: { type: 'array', maxItems: 40, items: BLOCK_PROPS, description: 'Propuestas: los bloques de la hoja, en orden. Al editar, sustituyen a todos los de antes. Si falta el de precio, se pone al final.' },
+  secciones: { type: 'array', maxItems: 20, items: { type: 'object', properties: { titulo: { type: 'string', description: 'Términos y condiciones, Garantía, Información legal, Política de devoluciones, Confidencialidad u otro (máx. 160).' }, texto: { type: 'string', description: 'El texto (máx. 8000).' } }, required: ['titulo', 'texto'], additionalProperties: false }, description: 'Las secciones del pie, en orden. Al crear, si no se dicen, los términos de Mi negocio. Al editar, sustituyen a todas las de antes.' },
   proyecto: { type: 'string', description: 'El proyecto (id o nombre).' },
   espacio: { type: 'string', description: 'El espacio (su clave, su nombre o su id): lleva sus datos fiscales si el cliente factura con varias empresas.' },
 };
@@ -295,9 +357,9 @@ export const VENTAS_TOOLS: Tool[] = [
   { name: 'crear_servicios', scopes: ['catalogo:escribir'], description: 'Añade servicios al catálogo (hasta 50 de una vez). No repite uno con el mismo nombre: usa editar_servicio. Su foto se sube con subir_archivo (para = servicio).', inputSchema: { type: 'object', properties: { servicios: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', properties: SERVICE_PROPS, required: ['nombre'], additionalProperties: false } } }, required: ['servicios'], additionalProperties: false } },
   { name: 'editar_servicio', scopes: ['catalogo:escribir'], description: 'Cambia un servicio del catálogo: solo lo que mandes. Los documentos que ya lo llevan no cambian.', inputSchema: { type: 'object', properties: { servicio: { type: 'string', description: 'Su id o su nombre.' }, cambios: { type: 'object', properties: SERVICE_PROPS, additionalProperties: false } }, required: ['servicio', 'cambios'], additionalProperties: false } },
   { name: 'ver_documentos', scopes: ['documentos:leer'], annotations: { readOnlyHint: true }, description: 'Propuestas, cotizaciones, facturas y recibos (hasta 300, lo más nuevo primero), con su número, cliente, total, lo pendiente y su estado. Se filtran por tipo, estado, cliente y fechas.', inputSchema: { type: 'object', properties: { tipo: { type: 'string', enum: [...Object.keys(DOC_TYPES), 'recibo'] }, estado: { type: 'string', enum: Object.keys(STATUS_NAME) }, cliente: { type: 'string' }, desde: { type: 'string', description: 'AAAA-MM-DD' }, hasta: { type: 'string', description: 'AAAA-MM-DD' } }, additionalProperties: false } },
-  { name: 'ver_documento', scopes: ['documentos:leer'], annotations: { readOnlyHint: true }, description: 'Todo lo de un documento: cliente, líneas, descuento, impuesto, retención, totales, cobros y fechas.', inputSchema: { type: 'object', properties: { documento: DOC_REF }, required: ['documento'], additionalProperties: false } },
-  { name: 'crear_documento', scopes: ['documentos:escribir'], description: 'Crea una factura, una cotización o una propuesta en borrador, con los datos del negocio, la forma de cobro por defecto y los mismos cálculos que las apps. Emitirla es aparte (emitir_documento), cuando el dueño lo pida.', inputSchema: { type: 'object', properties: DOC_PROPS, required: ['tipo', 'cliente', 'lineas'], additionalProperties: false } },
-  { name: 'editar_documento', scopes: ['documentos:escribir'], description: 'Cambia un documento que sigue en borrador: solo lo que mandes (las líneas, si llegan, sustituyen a todas). Uno emitido no se cambia.', inputSchema: { type: 'object', properties: { documento: DOC_REF, cambios: { type: 'object', properties: (({ tipo: _t, ...rest }) => rest)(DOC_PROPS), additionalProperties: false } }, required: ['documento', 'cambios'], additionalProperties: false } },
+  { name: 'ver_documento', scopes: ['documentos:leer'], annotations: { readOnlyHint: true }, description: 'Todo lo de un documento: cliente, líneas, bloques y secciones, descuento, impuesto, retención, totales, cobros y fechas.', inputSchema: { type: 'object', properties: { documento: DOC_REF }, required: ['documento'], additionalProperties: false } },
+  { name: 'crear_documento', scopes: ['documentos:escribir'], description: 'Crea una factura, una cotización o una propuesta (con sus bloques) en borrador, con sus secciones, los datos del negocio, la forma de cobro por defecto y los mismos cálculos que las apps. Emitirla es aparte (emitir_documento), cuando el dueño lo pida.', inputSchema: { type: 'object', properties: { ...DOC_PROPS, plantilla: { type: 'string', description: 'Una plantilla guardada por el dueño (mira ver_biblioteca): pone sus líneas, bloques, secciones, notas y diseño. Lo demás que mandes va encima.' } }, required: ['tipo', 'cliente'], additionalProperties: false } },
+  { name: 'editar_documento', scopes: ['documentos:escribir'], description: 'Cambia un documento que sigue en borrador: solo lo que mandes (las líneas, los bloques y las secciones, si llegan, sustituyen a todos los de antes). Uno emitido no se cambia.', inputSchema: { type: 'object', properties: { documento: DOC_REF, cambios: { type: 'object', properties: (({ tipo: _t, ...rest }) => rest)(DOC_PROPS), additionalProperties: false } }, required: ['documento', 'cambios'], additionalProperties: false } },
   { name: 'emitir_documento', scopes: ['documentos:emitir'], description: 'Emite un borrador cuando el dueño lo pide: Supabase le pone su número (FAC-2026-0001) y desde ahí no se cambia. No se lo envía al cliente.', inputSchema: { type: 'object', properties: { documento: DOC_REF }, required: ['documento'], additionalProperties: false } },
   {
     name: 'apuntar_cobro',
@@ -337,7 +399,8 @@ export const VENTAS_SCOPE_TEXT: Record<string, string> = {
 
 export function ventas(ctx: Ctx) {
   const fail = ctx.fail;
-  const { load, loadDocs, settings, push, upsert, find, findDoc, origin } = store(ctx);
+  const { load, loadDocs, loadSpaces, settings, push, upsert, find, findDoc, findSpace, origin } = store(ctx);
+  const { imageUri, toBlocks, toSections, blockView } = bloques(ctx);
 
   // ── Clientes ──
 
@@ -366,6 +429,39 @@ export function ventas(ctx: Ctx) {
     if (has('moneda')) {
       if (!CURRENCIES.includes(p.moneda)) throw fail(`La moneda tiene que ser una de: ${CURRENCIES.join(', ')}.`);
       c.currency = p.moneda;
+    }
+    set('pais', 'country', 80);
+    if (has('impuesto_por_defecto')) {
+      const r = p.impuesto_por_defecto;
+      if (r === null || r === '') delete c.defaultTaxRate;
+      else if (!Number.isFinite(Number(r)) || Number(r) < 0 || Number(r) > 100) throw fail('El impuesto por defecto va de 0 a 100 %.');
+      else c.defaultTaxRate = Number(r);
+    }
+    if (has('contactos')) {
+      if (!Array.isArray(p.contactos) || p.contactos.length > 20) throw fail('Los contactos son una lista de hasta 20.');
+      const before = rowsOf(prev?.contacts);
+      const list = p.contactos.map((x: Row, i: number) => {
+        const one: Row = { name: text(x?.nombre, 120), role: text(x?.cargo, 120), email: text(x?.correo, 200).toLowerCase(), phone: text(x?.telefono, 40) };
+        if (one.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(one.email)) throw fail(`Contacto ${i + 1}: «${x.correo}» no es un correo.`);
+        if (!one.name && !one.email && !one.phone) throw fail(`Contacto ${i + 1}: le falta el nombre, el correo o el teléfono.`);
+        const old = before.find((o) => (one.email && norm(o.email) === one.email) || (one.name && norm(o.name) === norm(one.name)));
+        return { ...old, id: old?.id || crmId('cnt'), ...one };
+      });
+      const main = Math.max(0, p.contactos.findIndex((x: Row) => x?.principal === true));
+      c.contacts = list.map((x: Row, i: number) => ({ ...x, primary: i === main }));
+      // El principal se copia en la ficha (`sync_primary_contact`); el nombre del negocio pasa a la empresa.
+      const top = c.contacts[main];
+      if (top) {
+        if (top.name && top.name !== c.name && !str(c.company)) c.company = str(c.name);
+        c.name = top.name || str(c.company) || c.name;
+        if (top.email) c.email = top.email;
+        if (top.phone) c.phone = top.phone;
+      }
+    } else if (rowsOf(prev?.contacts).length && ['nombre', 'correo', 'telefono'].some(has)) {
+      // La app enseña el contacto principal, no la copia: lo que se corrige va a los dos.
+      const list = rowsOf(prev?.contacts);
+      const main = Math.max(0, list.findIndex((x) => x.primary));
+      c.contacts = list.map((x, i) => (i === main ? { ...x, ...(has('nombre') ? { name: c.name } : {}), ...(has('correo') ? { email: c.email } : {}), ...(has('telefono') ? { phone: c.phone } : {}) } : x));
     }
     const now = nowIso();
     if (!prev) {
@@ -426,6 +522,15 @@ export function ventas(ctx: Ctx) {
         }
       }
       if (has('campana')) l.campaignId = p.campana ? find(campaigns.map((x: Row) => ({ ...x, name: x.name || x.data?.name })), p.campana, 'campaña', ['name']).id : '';
+    }
+    if (has('publicacion')) {
+      const key = String(p.publicacion ?? '');
+      if (key && !(/^[\w-]{6,64}$/.test(key) && (await ctx.rest('crm_posts', `?id=eq.${encodeURIComponent(key)}&${ALIVE}&select=id`))[0])) throw fail(`No hay ninguna publicación «${key.slice(0, 80)}».`);
+      l.postId = key;
+    }
+    if (has('espacio')) {
+      if (p.espacio) l.spaceId = findSpace(await loadSpaces(), p.espacio).id;
+      else delete l.spaceId;
     }
     const now = nowIso();
     if (!prev) {
@@ -520,10 +625,13 @@ export function ventas(ctx: Ctx) {
       d.customerId = c.id;
       d.customer = snapshotCustomer(c);
       if (created && !has('moneda')) d.currency = str(c.currency) || str(s.currency) || 'USD';
+      // El impuesto del cliente, si el documento no lleva ninguno (`set_customer`).
+      if (!d.tax && Number(c.defaultTaxRate) > 0) d.tax = { label: 'IVA', rate: Number(c.defaultTaxRate) };
     }
     if (has('moneda')) {
       if (!CURRENCIES.includes(p.moneda)) throw fail(`La moneda tiene que ser una de: ${CURRENCIES.join(', ')}.`);
       d.currency = p.moneda;
+      if (d.equiv?.currency === d.currency && !has('equivalencia')) d.equiv = null;
     }
     const date = (k: string, key: string) => {
       if (!has(k)) return;
@@ -534,12 +642,23 @@ export function ventas(ctx: Ctx) {
     if (!d.issueDate) d.issueDate = ctx.today();
     date('vence', 'dueDate');
     date('valida_hasta', 'validUntil');
+    date('fecha_entrega', 'supplyDate');
+    if (d.supplyDate && d.type !== 'invoice') throw fail('La fecha de entrega es de las facturas.');
     if (has('notas')) d.notes = text(p.notas, 4000);
     if (has('titulo')) d.title = text(p.titulo, 160);
+    if (has('bloques')) {
+      if (d.type !== 'proposal') throw fail('Los bloques son de las propuestas.');
+      d.blocks = await toBlocks(p.bloques, rowsOf(doc.blocks));
+      // El orden de antes nombra bloques que ya no están.
+      if (d.sectionOrder) d.sectionOrder = { ...d.sectionOrder, body: [] };
+    }
+    if (has('secciones')) d.sections = toSections(p.secciones);
     let taxFromCatalog = false;
     if (has('lineas')) {
       const lines: Row[] = Array.isArray(p.lineas) ? p.lineas : [];
       if (!lines.length) throw fail('Hace falta al menos una línea.');
+      const known = new Set<string>(rowsOf(doc.items).map((x) => str(x.image)).filter(Boolean));
+      const images = await Promise.all(lines.map((ln, i) => (ln.imagen === undefined ? undefined : imageUri(ln.imagen, known, `Línea ${i + 1}`))));
       d.items = lines.map((ln, i) => {
         let item: Row;
         if (ln.servicio) {
@@ -561,6 +680,12 @@ export function ventas(ctx: Ctx) {
           if (!Number.isFinite(n) || n < 0) throw fail(`Línea ${i + 1}: el precio tiene que ser 0 o más.`);
           item.price = round2(n);
         }
+        if (ln.unidad !== undefined) {
+          if (!Object.prototype.hasOwnProperty.call(UNITS, ln.unidad)) throw fail(`Línea ${i + 1}: la unidad tiene que ser una de: ${Object.keys(UNITS).join(', ')}.`);
+          if (UNITS[ln.unidad]) item.unit = UNITS[ln.unidad];
+          else delete item.unit;
+        }
+        if (images[i] !== undefined) item.image = images[i];
         if (!str(item.name).trim()) throw fail(`Línea ${i + 1}: le falta el concepto (o un servicio del catálogo).`);
         return item;
       });
@@ -596,7 +721,42 @@ export function ventas(ctx: Ctx) {
     if (has('envio')) {
       const n = Number(p.envio);
       if (!Number.isFinite(n) || n < 0) throw fail('El envío tiene que ser 0 o más.');
-      d.shipping = n ? { amount: round2(n) } : null;
+      d.shipping = n ? { label: str(d.shipping?.label) || 'Envío', amount: round2(n) } : null;
+    }
+    if (has('nombre_envio') && d.shipping) d.shipping = { ...d.shipping, label: text(p.nombre_envio, 60) || 'Envío' };
+    if (has('equivalencia')) {
+      const x = p.equivalencia;
+      if (!x) d.equiv = null;
+      else {
+        const cur = x.moneda ?? d.equiv?.currency;
+        const rate = Number(x.tasa ?? d.equiv?.rate);
+        if (!CURRENCIES.includes(cur) || cur === d.currency) throw fail('La equivalencia va en otra moneda distinta de la del documento.');
+        if (!(rate > 0)) throw fail('A la equivalencia le falta la tasa del día.');
+        if (x.fuente !== undefined && !RATE_SOURCES.includes(x.fuente)) throw fail(`La fuente de la tasa tiene que ser: ${RATE_SOURCES.join(', ')}.`);
+        if (x.fecha && !validDate(x.fecha)) throw fail(`«${x.fecha}» no es una fecha AAAA-MM-DD.`);
+        d.equiv = { ...(d.equiv ?? {}), currency: cur, rate, source: x.fuente ?? (str(d.equiv?.source) || 'BCV'), date: x.fecha || str(d.equiv?.date) || d.issueDate };
+      }
+    }
+    if (has('con_firma')) d.signature = p.con_firma !== false;
+    if (has('diseno')) {
+      const x: Row = p.diseno ?? {};
+      const style: Row = { ...DEFAULT_STYLE, ...(d.style ?? {}) };
+      const pick = (map: Record<string, string>, k: string, key: string) => {
+        if (x[k] === undefined) return;
+        if (!Object.prototype.hasOwnProperty.call(map, x[k])) throw fail(`Diseño, ${k}: tiene que ser ${Object.keys(map).join(', ')}.`);
+        style[key] = map[x[k]];
+      };
+      pick(LAYOUTS, 'formato', 'layout');
+      pick(Object.fromEntries(FONTS.map((f) => [f, f])), 'letra', 'font');
+      pick(COVERS, 'portada', 'cover');
+      if (/^#[0-9a-f]{6}$/i.test(str(x.color))) style.accent = x.color.toLowerCase();
+      else pick(ACCENTS, 'color', 'accent');
+      if (x.tamano_logo !== undefined) {
+        const n = Number(x.tamano_logo);
+        if (!(n >= 24 && n <= 96)) throw fail('El tamaño del logo va de 24 a 96.');
+        style.logoSize = Math.round(n);
+      }
+      d.style = style;
     }
     if (has('proyecto')) {
       if (!p.proyecto) d.projectId = '';
@@ -618,8 +778,14 @@ export function ventas(ctx: Ctx) {
     const c = customers.find((x) => x.id === d.customerId);
     if (c && Array.isArray(c.billingProfiles) && c.billingProfiles.length) {
       const b = sp ? billingProfileFor({ ...(sp.data ?? {}), id: sp.id }, c) : null;
-      d.customer = b ? docCustomerWith(snapshotCustomer(c), b) : snapshotCustomer(c);
+      const extra = d.customer?.extraFields;
+      d.customer = { ...(b ? docCustomerWith(snapshotCustomer(c), b) : snapshotCustomer(c)), ...(extra ? { extraFields: extra } : {}) };
     }
+    if (has('datos_cliente')) {
+      const extraFields = rowsOf(p.datos_cliente).slice(0, 10).map((x) => ({ id: crmId('fld'), label: text(x?.dato, 60), value: text(x?.valor, 200) })).filter((x) => x.label && x.value);
+      d.customer = { ...(d.customer ?? {}), extraFields };
+    }
+    d = putName(d);
     d.updatedAt = nowIso();
     return d;
   }
@@ -630,12 +796,19 @@ export function ventas(ctx: Ctx) {
     return {
       id: d.id, tipo: TYPE_NAME[d.type] ?? d.type, numero: d.number || null, estado: STATUS_NAME[st] ?? st, titulo: d.title || null,
       cliente: d.customer ?? null, cliente_id: d.customerId || null, fecha: d.issueDate || null, vence: d.dueDate || null, valida_hasta: d.validUntil || null, moneda: d.currency,
-      lineas: (Array.isArray(d.items) ? d.items : []).map((i: Row) => ({ concepto: i.name || i.description || '', detalle: i.name ? i.description || null : null, cantidad: Number(i.qty) || 0, precio: Number(i.price) || 0, importe: round2((Number(i.qty) || 0) * (Number(i.price) || 0)), unidad: UNIT_NAME[str(i.unit)] && i.unit ? UNIT_NAME[i.unit] : null, servicio: i.catalogId || null })),
+      lineas: (Array.isArray(d.items) ? d.items : []).map((i: Row) => ({ concepto: i.name || i.description || '', detalle: i.name ? i.description || null : null, cantidad: Number(i.qty) || 0, precio: Number(i.price) || 0, importe: round2((Number(i.qty) || 0) * (Number(i.price) || 0)), unidad: UNIT_NAME[str(i.unit)] && i.unit ? UNIT_NAME[i.unit] : null, imagen: i.image || null, servicio: i.catalogId || null })),
       descuento: d.discount ? { tipo: d.discount.type === 'amount' ? 'importe' : 'porcentaje', valor: Number(d.discount.value) || 0 } : null,
       impuesto: d.tax ? { nombre: d.tax.label || 'IVA', tasa: Number(d.tax.rate) || 0 } : null,
       retencion: d.withholding ? { tasa: Number(d.withholding.rate) || 0, sobre: d.withholding.on === 'tax' ? 'impuesto' : 'base' } : null,
       totales: { subtotal: t.subtotal, descuento: t.discount, base: t.base, impuesto: t.tax, retencion: t.withholding, envio: t.shipping, total: t.total, cobrado: t.paid, pendiente: t.due },
       cobros: (Array.isArray(d.payments) ? d.payments : []).map((x: Row) => ({ id: x.id, fecha: x.date, importe: Number(x.amount) || 0, forma: x.method || null, nota: x.note || null, tasa: x.rate || null, recibo: x.receiptId || null })),
+      ...(d.type === 'proposal' ? { bloques: rowsOf(d.blocks).map(blockView) } : {}),
+      secciones: rowsOf(d.sections).map((x: Row) => ({ titulo: str(x.title), texto: str(x.body) })),
+      envio: d.shipping ? { nombre: str(d.shipping.label) || 'Envío', importe: Number(d.shipping.amount) || 0 } : null,
+      equivalencia: d.equiv ? { moneda: d.equiv.currency, tasa: Number(d.equiv.rate) || 0, fuente: d.equiv.source || null, fecha: d.equiv.date || null } : null,
+      fecha_entrega: d.supplyDate || null, con_firma: d.signature !== false,
+      diseno: { formato: nameOf(LAYOUTS, d.style?.layout), letra: d.style?.font || null, color: nameOf(ACCENTS, d.style?.accent), portada: nameOf(COVERS, d.style?.cover), tamano_logo: Number(d.style?.logoSize) || null },
+      datos_cliente: rowsOf(d.customer?.extraFields).map((x) => ({ dato: str(x.label), valor: str(x.value) })),
       forma_de_cobro: d.payment?.name || null, notas: d.notes || null, proyecto: d.projectId || null, espacio: d.spaceId || null,
       de_cotizacion: d.fromQuote || null, factura: d.invoiceNumber || null,
     };
@@ -654,7 +827,8 @@ export function ventas(ctx: Ctx) {
       case 'ver_cliente': {
         const c = find(await load('crm_customers'), args.cliente, 'cliente');
         const out: Row = {
-          id: c.id, nombre: c.name, empresa: c.company || null, correo: c.email || null, telefono: c.phone || null, rif: c.taxId || null, web: c.website || null, direccion: c.address || null, moneda: c.currency || 'USD', notas: c.notes || null,
+          id: c.id, nombre: c.name, empresa: c.company || null, correo: c.email || null, telefono: c.phone || null, rif: c.taxId || null, web: c.website || null, direccion: c.address || null, pais: c.country || null, moneda: c.currency || 'USD', impuesto_por_defecto: c.defaultTaxRate ?? null, notas: c.notes || null, logo: c.logo ? ((await ctx.signed(c.logo)) ?? 'una imagen guardada en la ficha') : null,
+          contactos: rowsOf(c.contacts).map((x) => ({ nombre: x.name || null, cargo: x.role || null, correo: x.email || null, telefono: x.phone || null, principal: x.primary === true })),
           datos_fiscales_por_empresa: (Array.isArray(c.billingProfiles) ? c.billingProfiles : []).map((b: Row) => ({ nombre: b.label || null, razon_social: b.legalName || null, rif: b.taxId || null, direccion: b.address || null, correo: b.email || null, espacio: b.spaceId || null })),
         };
         if (ctx.can(conn, 'documentos:leer')) {
@@ -822,10 +996,17 @@ export function ventas(ctx: Ctx) {
         const type = DOC_TYPES[args.tipo];
         if (!type) throw fail('El tipo tiene que ser factura, cotizacion o propuesta.');
         if (!String(args.cliente ?? '').trim()) throw fail('Falta el cliente.');
-        if (!Array.isArray(args.lineas) || !args.lineas.length) throw fail('Hace falta al menos una línea.');
+        if (!args.plantilla && (!Array.isArray(args.lineas) || !args.lineas.length)) throw fail('Hace falta al menos una línea.');
         const [s, templates] = await Promise.all([settings(), load('crm_paytemplates')]);
-        const base = newDoc(s, templates, type, null, today);
+        let base = newDoc(s, templates, type, null, today);
+        if (args.plantilla) {
+          const saved = rowsOf(s.savedTemplates).filter((t) => !str(t.docType) || t.docType === type);
+          const t = saved.find((x) => x.id === args.plantilla) ?? saved.find((x) => norm(x.label) === norm(args.plantilla));
+          if (!t) throw fail(`No hay ninguna plantilla «${args.plantilla}» para ese tipo de documento. Están: ${saved.map((x) => x.label).join(', ') || 'ninguna'}.`);
+          base = applyTemplate(base, t.payload ?? {});
+        }
         const doc = await shapeDoc({ ...base, ...origin(conn), createdAt: nowIso() }, args, true);
+        if (!rowsOf(doc.items).length) throw fail('Hace falta al menos una línea.');
         await push([upsert('crm_docs', doc)]);
         return reply(`Creado en borrador: ${docLine(doc, today)}. Emitirlo es aparte, cuando el dueño lo pida.`);
       }

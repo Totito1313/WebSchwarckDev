@@ -32,6 +32,8 @@ export interface Tool {
 
 export const CURRENCIES = ['USD', 'EUR', 'USDT', 'VES'];
 export const ALIVE = 'deleted_at=is.null';
+/** Los iconos que se pueden elegir para una marca, una campaña o un espacio (`MARK_ICONS`). */
+export const ICONS = ['briefcase', 'rocket', 'megaphone', 'heart', 'star', 'bulb', 'globe', 'house', 'persons', 'shield', 'bolt', 'palette', 'code', 'book', 'chart', 'box', 'phone', 'wallet', 'flag', 'sparkles', 'tag', 'display', 'money', 'calendar', 'picture', 'wrench', 'thumbs', 'pin'];
 
 // ── Textos, números y fechas ──
 

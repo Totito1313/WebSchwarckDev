@@ -12,6 +12,9 @@ import { docTotals } from './ventas.ts';
 /** `DEFAULT_CATEGORIES`: las que se proponen la primera vez. */
 const DEFAULT_CATEGORIES: [string, string][] = [['Software y suscripciones', 'cyan'], ['Nube y servidores', 'blue'], ['Equipos', 'violet'], ['Publicidad', 'bs'], ['Servicios profesionales', 'income'], ['Oficina e internet', 'usdt'], ['Impuestos y comisiones', 'expense'], ['Otros', 'body']];
 const COLORS: Row = { cian: 'cyan', azul: 'blue', violeta: 'violet', naranja: 'bs', verde: 'income', dorado: 'usdt', rojo: 'expense', gris: 'body' };
+/** Cada cuánto se repite un gasto (`EXPENSE_RECURRENCE`). */
+const REPEAT: Row = { unico: '', semanal: 'weekly', mensual: 'monthly', trimestral: 'quarterly', anual: 'yearly' };
+const repeatName = (v: unknown) => Object.keys(REPEAT).find((k) => REPEAT[k] === str(v)) ?? 'unico';
 const PERIODS = ['este_mes', 'ultimos_30_dias', 'este_ano', 'todo'];
 /** Todas las fechas. */
 const [ALWAYS, FOREVER] = ['0000-01-01', '9999-12-31'];
@@ -67,6 +70,18 @@ export function missingRecurring(expenses: Row[], month: string): Row[] {
   }
   return out.sort((a, b) => str(a.date).slice(8).localeCompare(str(b.date).slice(8)));
 }
+/** El último de cada gasto que se repite (`recurring_expenses`). */
+export function recurring(expenses: Row[]): Row[] {
+  const out: Row[] = [];
+  for (const e of expenses.filter((x) => str(x.recurrence).trim()).sort((a, b) => str(b.date).localeCompare(str(a.date)))) {
+    const k = recurringKey(e);
+    if (!k || !out.some((x) => recurringKey(x) === k)) out.push(e);
+  }
+  return out;
+}
+/** Lo que suman al mes, en la moneda principal (`monthly_recurring_total`). */
+export const monthlyFixed = (expenses: Row[], base: string): number =>
+  round2(recurring(expenses).reduce((s, e) => s + (expenseBase(e, base) ?? 0) * ({ weekly: 4.333, quarterly: 1 / 3, yearly: 1 / 12 }[str(e.recurrence)] ?? 1), 0));
 /** «https://www.figma.com/precios» → «figma.com»; si no parece un dominio, nada (`clean_domain`). */
 export function cleanDomain(v: unknown): string {
   const d = norm(v).replace(/^https?:\/\//, '').replace(/^www\./, '').split(/[/?#]/)[0];
@@ -86,6 +101,7 @@ const EXPENSE_PROPS: Row = {
   categoria: { type: 'string', description: 'Su categoría: nombre o id (mira ver_categorias). Si no, la de su proveedor.' },
   fecha: { type: 'string', description: 'AAAA-MM-DD. Por defecto, hoy.' },
   forma: { type: 'string', description: 'Cómo se pagó: Tarjeta, Zelle, Pago Móvil, Transferencia, Binance, Efectivo, PayPal…' },
+  repeticion: { type: 'string', enum: Object.keys(REPEAT), description: 'Cada cuánto se paga: suscripciones, hosting… Por defecto, unico.' },
   notas: { type: 'string', description: 'Máx. 2000.' },
   espacio: { type: 'string', description: 'De qué espacio es el gasto: clave, nombre o id.' },
 };
@@ -132,7 +148,7 @@ export function dinero(ctx: Ctx) {
   function line(e: Row, b: Book): string {
     const v = expenseBase(e, b.base);
     const other = (str(e.currency) || b.base) !== b.base;
-    return [e.date, e.title || e.concept, vendorName(e, b), catName(e.categoryId, b) || 'sin categoría', money(e.amount, e.currency || b.base), other ? (v === null ? 'sin tasa' : money(v, b.base)) : '', e.method, e.receipt?.id ? 'con recibo' : 'sin recibo'].filter(Boolean).join(' · ') + ` · id ${e.id}`;
+    return [e.date, e.title || e.concept, vendorName(e, b), catName(e.categoryId, b) || 'sin categoría', money(e.amount, e.currency || b.base), other ? (v === null ? 'sin tasa' : money(v, b.base)) : '', e.method, e.recurrence ? `se repite: ${repeatName(e.recurrence)}` : '', e.receipt?.id ? 'con recibo' : 'sin recibo'].filter(Boolean).join(' · ') + ` · id ${e.id}`;
   }
 
   /** `upsert_vendor`: se crea al nombrarlo; si llegan su web o su primera categoría, se pone al día. */
@@ -173,6 +189,7 @@ export function dinero(ctx: Ctx) {
     }
     if (has(p, 'fecha')) out.date = day(p.fecha) || ctx.today();
     if (has(p, 'forma')) out.method = text(p.forma, 60);
+    if (has(p, 'repeticion')) out.recurrence = option(REPEAT, p.repeticion, 'La repetición');
     if (has(p, 'notas')) out.notes = text(p.notas, 2000);
     if (has(p, 'categoria')) out.categoryId = p.categoria ? findCategory(b.cats, p.categoria).id : '';
     if (has(p, 'proveedor')) {
@@ -241,7 +258,7 @@ export function dinero(ctx: Ctx) {
         const r = e.receipt?.id ? e.receipt : null;
         return json({
           id: e.id, titulo: e.title || e.concept, importe: Number(e.amount) || 0, moneda: e.currency || b.base, tasa: Number(e.rate) || null, fuente_tasa: e.rateSource || null, en_moneda_principal: expenseBase(e, b.base), fecha: e.date || null,
-          proveedor: vendorName(e, b) || null, categoria: catName(e.categoryId, b) || null, forma: e.method || null, notas: e.notes || null, espacio: b.spaces.find((x) => x.id === e.spaceId)?.key ?? null,
+          proveedor: vendorName(e, b) || null, categoria: catName(e.categoryId, b) || null, forma: e.method || null, repeticion: repeatName(e.recurrence), notas: e.notes || null, espacio: b.spaces.find((x) => x.id === e.spaceId)?.key ?? null,
           recibo: r ? { nombre: r.name || null, tipo: r.type || null, enlace: r.path ? await ctx.signed(`storage://${r.bucket || 'negocio'}/${r.path}`) : null } : null,
         });
       }
@@ -338,6 +355,7 @@ export function dinero(ctx: Ctx) {
           mes: month, moneda: b.base, cobrado: inc.sum, gastado: out.sum, queda: round2(inc.sum - out.sum), gastado_por_categoria: byCategory(expenses.filter((e) => within(e.date, from, to)), b),
           por_cobrar_hoy: owed.sum, vencido_hoy: late.sum, facturas_por_cobrar: open.slice(0, 50).map((x) => `${x.d.number} · ${x.d.customer?.company || x.d.customer?.name || 'Sin cliente'} · ${money(x.due, x.d.currency)}${x.d.dueDate ? ` · ${isLate(x.d) ? 'venció' : 'vence'} ${x.d.dueDate}` : ''}`),
           gastos_de_cada_mes_sin_apuntar: missing.map((e) => `${e.title} · ${vendorName(e, b) || 'sin proveedor'} · ${money(e.amount, e.currency || b.base)} · el mes pasado, el día ${Number(str(e.date).slice(8))}`),
+          gastos_que_se_repiten: recurring(expenses).map((e) => `${e.title} · ${money(e.amount, e.currency || b.base)} · ${repeatName(e.recurrence)} · último el ${e.date}`), gastos_fijos_al_mes: monthlyFixed(expenses, b.base),
           sin_tasa: inc.skipped + out.skipped + owed.skipped,
         });
       }
