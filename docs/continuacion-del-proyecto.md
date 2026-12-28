@@ -354,7 +354,7 @@ Las pruebas `round_trip_tests` de `sync.rs` montan un servidor de mentira que ca
 
 | Función | Para qué | Versión |
 |---|---|---|
-| `negocio-mcp` | El conector MCP, con 89 herramientas para toda la app, cada parte en su archivo; cada conexión con sus permisos | 11 (`3abe5de`) |
+| `negocio-mcp` | El conector MCP, con 92 herramientas para toda la app, cada parte en su archivo; cada conexión con sus permisos | 12 (`111a38a`) |
 | `negocio-api` | La API con llaves para otras aplicaciones | 2 |
 | `portal` | Cuentas, enlaces mágicos (`token_hash`) y avisos del portal de clientes, también a los teléfonos (`fcm.ts`) | 8. Lo desplegado es un `index.ts` de una línea que trae el código del repositorio en un commit fijo (`6472184`) |
 | `portal-mcp` | El conector para IA de cada portal | 4 |
@@ -440,7 +440,7 @@ El dueño quiere que el conector toque todo, por partes y con su permiso para pu
 3. **Hecha y publicada (15 de diciembre, versión 8):** Trabajo, Páginas y Dinero (`trabajo.ts`, `paginas.ts` y `dinero.ts`; lo común, en `comun.ts`). Proyectos, tareas, horas, el temporizador, facturar horas en borrador, páginas en Markdown, gastos con su recibo, proveedores, categorías y el resumen del mes. No necesita migración.
 4. **Hecha y publicada (15 de diciembre, versión 9):** Mi negocio y el portal (`ajustes.ts` y `portal.ts`). Ajustes, espacios, archivos y, en cada portal, mensajes, peticiones, anuncios, reporte, recursos, reuniones, cifras, calendario y contactos. Con ella va `20261215120000_portal_papelera.sql`, ya aplicada.
 
-El 28 de diciembre se repasó campo a campo contra la app y se añadió lo que faltaba (fila de ese día en `PLAN_IMPLANTACION.md`). Publicado ese mismo día con el commit `3abe5de` (versión 11 en Supabase). Para volver atrás, `1e73059`.
+El 28 de diciembre se repasó campo a campo contra la app y se añadió lo que faltaba (fila de ese día en `PLAN_IMPLANTACION.md`). Publicado ese mismo día con el commit `3abe5de` (versión 11 en Supabase) y, con los cambios de estado de los documentos, `111a38a` (versión 12). Para volver atrás, `3abe5de`.
 
 Lo que se dejó fuera a propósito, porque un texto malicioso podría engañar a una IA conectada: cambiar los datos de una forma de cobro que ya existe, ponerla por defecto o elegirla en un documento, dar accesos a los portales y compartir documentos con los clientes. Todo eso se hace en la app.
 
