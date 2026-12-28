@@ -307,7 +307,16 @@ impl SchwarckApp {
             let s = share.unwrap_or(Value::Null);
             let url = share_url(&token);
             let mut col = div().flex().flex_col().gap_token(Space::L);
-            col = col.child(muted(format!("Quien tenga este enlace puede ver la {word}{}. No ve nada más de tu panel.", if signable { ", aceptarla y firmarla" } else { "" })));
+            let draft = ed::text_of(doc.get("status")) == "draft";
+            col = col.child(muted(format!("Quien tenga este enlace puede ver la {word}{}. No ve nada más de tu panel.", if signable && !draft { ", aceptarla y firmarla" } else { "" })));
+            if draft {
+                col = col
+                    .child(muted(format!("Es una vista previa: sigue en borrador. Cuando se la mandes al cliente, márcala como enviada{}.", if signable { " para que pueda responder" } else { "" })))
+                    .child(div().flex().child(hero_button_md("ed-share-send", Some(IconName::PaperPlane), "Marcar como enviada", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.ed_change(cx, |d, _| d["status"] = json!("sent"));
+                        this.push_toast("Marcada como enviada", Tone::Default, cx);
+                    }))));
+            }
             col = col.child(hero_field_group(div().px_token(Space::M).w_full().truncate().child(url.clone()).into_any_element(), false, false, p));
             let copy_url = url.clone();
             let panel_url = share_panel_url(&token);
@@ -378,7 +387,7 @@ impl SchwarckApp {
                         format!("El {}", stamp_text(&declined)),
                         p,
                     ));
-                } else {
+                } else if !draft {
                     col = col.child(muted("Esperando respuesta del cliente.".into()));
                 }
             }
@@ -419,7 +428,24 @@ impl SchwarckApp {
                 },
                 cx,
             ))
-            .child(div().flex().child(hero_button_md("ed-share-create", Some(IconName::Link), "Crear enlace", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, _w, cx| this.ed_create_share(cx)))))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_token(Space::S)
+                    .child(
+                        hero_button_md("ed-share-create", Some(IconName::Link), "Crear enlace", BtnVariant::Primary, p)
+                            .tip("Lo copia y la deja como enviada", p)
+                            .on_click(cx.listener(|this, _ev, _w, cx| this.ed_create_share(true, cx))),
+                    )
+                    .when(ed::text_of(doc.get("status")) == "draft", |d| {
+                        d.child(
+                            hero_button_md("ed-share-preview", Some(IconName::Eye), "Solo previsualizar", BtnVariant::Secondary, p)
+                                .tip("Para verla en el navegador; sigue en borrador", p)
+                                .on_click(cx.listener(|this, _ev, _w, cx| this.ed_create_share(false, cx))),
+                        )
+                    }),
+            )
             .child(portal)
             .into_any_element()
     }
@@ -514,8 +540,9 @@ impl SchwarckApp {
             .child(body)
     }
 
-    /// `onSubmit` de Compartir: crea el enlace, deja la hoja «Enviada» y lo copia.
-    fn ed_create_share(&mut self, cx: &mut Context<Self>) {
+    /// `onSubmit` de Compartir: crea el enlace y lo copia. Con `send`, la hoja queda «Enviada»; sin él es
+    /// una vista previa: sigue en borrador, y con ella en borrador el cliente no puede responder.
+    pub(crate) fn ed_create_share(&mut self, send: bool, cx: &mut Context<Self>) {
         let Some(id) = self.doc_edit.id.clone() else { return };
         let pass = self.doc_edit.share_pass.read(cx).value().trim().to_string();
         if !pass.is_empty() && pass.chars().count() < 4 {
@@ -531,12 +558,18 @@ impl SchwarckApp {
                 let token = ed::text_of(share.get("token"));
                 self.ed_change(cx, move |d, _| {
                     d["share"] = share;
-                    if ed::text_of(d.get("status")) == "draft" {
+                    if send && ed::text_of(d.get("status")) == "draft" {
                         d["status"] = json!("sent");
                     }
                 });
                 cx.write_to_clipboard(ClipboardItem::new_string(share_url(&token)));
-                self.push_toast("Enlace creado y copiado", Tone::Success, cx);
+                self.ed_save_now(cx);
+                if send {
+                    self.push_toast("Enlace creado y copiado", Tone::Success, cx);
+                } else {
+                    self.trigger_sync(cx);
+                    self.push_toast("Vista previa lista: pulsa «Abrir» en unos segundos. Sigue en borrador.", Tone::Success, cx);
+                }
             }
             Ok(Err(msg)) => self.push_toast(msg, Tone::Danger, cx),
             Err(e) => self.push_toast(format!("No se pudo crear el enlace: {e}"), Tone::Danger, cx),

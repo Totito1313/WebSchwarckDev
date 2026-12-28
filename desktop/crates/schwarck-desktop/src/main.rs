@@ -8344,6 +8344,14 @@ mod create_panel_tests {
             frames(cx);
             assert_eq!(app.read_with(cx, |a, _| a.doc_edit.portal.clone().map(|(_, s)| s)), Some(state));
         }
+        // Previsualizar: crea el enlace sin marcarla como enviada.
+        app.update(cx, |a, cx| a.ed_create_share(false, cx));
+        frames(cx);
+        app.read_with(cx, |a, _| {
+            assert!(!schwarck_core::editor::text_of(a.doc_edit.doc.pointer("/share/token")).is_empty());
+            assert_eq!(schwarck_core::editor::text_of(a.doc_edit.doc.get("status")), "draft");
+        });
+        app.update(cx, |a, cx| a.ed_change(cx, |d, _| d["share"] = serde_json::Value::Null));
         // Publicar: crea el enlace, la deja «Enviada» y, sin sesión, avisa y suelta el botón.
         assert!(app.read_with(cx, |a, _| schwarck_core::editor::text_of(a.doc_edit.doc.pointer("/share/token")).is_empty()));
         app.update(cx, |a, cx| a.ed_portal_publish(cx));

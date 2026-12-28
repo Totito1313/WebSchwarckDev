@@ -717,6 +717,23 @@ fn shots() {
             a.go_section(Section::Resumen, cx);
         });
     }
+    if s.wanted("editor-compartir") {
+        s.app(|a, _, cx| {
+            let mut d = a.ed_new_doc("proposal");
+            schwarck_core::editor::apply_template(&mut d, "quick");
+            let saved = a.db.save_doc_value(&d).expect("propuesta");
+            a.refresh_data();
+            a.open_doc_editor(&saved.id, cx);
+        });
+        s.app(|a, _, cx| a.ed_set_panel(crate::doc_editor::EdPanel::Share, cx));
+        s.shot("editor-compartir", 920.0);
+        s.app(|a, _, cx| a.ed_create_share(false, cx));
+        s.shot("editor-compartir-previa", 920.0);
+        s.app(|a, _, cx| {
+            a.editing_doc_id = None;
+            a.go_section(Section::Resumen, cx);
+        });
+    }
     if s.wanted("doc-propuesta-aceptada") || s.wanted("editor-propuesta-larga") {
         s.app(|a, _, cx| {
             let mut d = a.ed_new_doc("proposal");
