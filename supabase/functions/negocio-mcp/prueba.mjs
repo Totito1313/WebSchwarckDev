@@ -24,6 +24,8 @@ const db = {
   crm_leads: [],
   crm_docs: [],
   crm_doc_payments: [],
+  crm_doc_events: [],
+  crm_sequences: [],
   // Trabajo, Páginas y Dinero.
   crm_tasks: [],
   crm_time_entries: [],
@@ -1230,6 +1232,44 @@ await it('como la app: marcas de espacio, anuncios, paleta, logo del estudio y e
   const { ICONS } = await import('./comun.ts');
   const marks = src('schwarck-desktop/src/marks.rs');
   for (const k of ICONS) assert.ok(marks.includes(`("${k}", IconName`), k);
+});
+await it('como la app: volver a borrador, anular, duplicar y convertir en factura, sin repetir números', async () => {
+  const { nextMonthWords, nextMonth } = await import('./ventas.ts');
+  assert.equal(nextMonthWords('Mantenimiento de Diciembre de 2026, mayor en ENERO y mayo 2027'), 'Mantenimiento de Enero de 2027, mayor en FEBRERO y junio 2027');
+  assert.equal(nextMonth('2027-01-31'), '2027-02-28');
+  await full('crear_documento', { tipo: 'propuesta', cliente: 'patricio@cliente.test', titulo: 'Redes', lineas: [{ concepto: 'Redes de diciembre', precio: 100 }], bloques: [{ tipo: 'introduccion', texto: 'Hola' }] });
+  const p = last('crm_docs');
+  // La app numera los suyos sin contarlo en Supabase, también los que luego se borran.
+  db.crm_docs.push(row('mdoc_viejo', { type: 'proposal', status: 'void', number: 'PRO-2026-0090' }, { number: `PRO-${p.data.issueDate.slice(0, 4)}-0090`, type: 'proposal', status: 'void' }));
+  db.crm_docs.at(-1).deleted_at = stamp();
+  await full('emitir_documento', { documento: p.id });
+  assert.equal(p.number, `PRO-${p.data.issueDate.slice(0, 4)}-0091`);
+  await fails(/pásalo antes a borrador/, 'editar_documento', { documento: p.id, cambios: { notas: 'x' } });
+  await full('cambiar_estado_documento', { documento: p.number, estado: 'borrador' });
+  await full('editar_documento', { documento: p.id, cambios: { notas: 'Corregida' } });
+  assert.deepEqual([p.status, p.data.notes, p.number.slice(-4)], ['draft', 'Corregida', '0091']);
+  await full('emitir_documento', { documento: p.id });
+  assert.equal(p.number.slice(-4), '0091');
+  db.crm_doc_events.push({ id: 'ev1', doc_id: p.id, event_type: 'viewed', deleted_at: null });
+  await fails(/ya lo abrió/, 'cambiar_estado_documento', { documento: p.id, estado: 'borrador' });
+  await full('duplicar_documento', { documento: p.id, mes_siguiente: true });
+  const copy = last('crm_docs').data;
+  assert.deepEqual([copy.items[0].name, copy.status, copy.number, copy.issueDate, copy.blocks.length, copy.id === p.id], ['Redes de enero', 'draft', '', nextMonth(p.data.issueDate), 2, false]);
+  await full('convertir_en_factura', { documento: p.id });
+  const inv = last('crm_docs').data;
+  assert.deepEqual([p.status, p.data.invoiceId, inv.type, inv.status, inv.fromQuote, 'blocks' in inv, inv.items[0].price, inv.payment.name], ['accepted', inv.id, 'invoice', 'draft', p.number, false, 100, 'Zelle']);
+  await fails(/Ya tiene su factura/, 'convertir_en_factura', { documento: p.id });
+  await full('emitir_documento', { documento: inv.id });
+  await fails(/confirme/, 'cambiar_estado_documento', { documento: inv.id, estado: 'anulada' });
+  await fails(/cotizaciones/, 'cambiar_estado_documento', { documento: inv.id, estado: 'aceptada' });
+  await full('cambiar_estado_documento', { documento: inv.id, estado: 'anulada', confirmado: true });
+  assert.equal(last('crm_docs').status, 'void');
+  await full('duplicar_documento', { documento: inv.id });
+  await full('emitir_documento', { documento: last('crm_docs').id });
+  await full('apuntar_cobro', { documento: last('crm_docs').id, importe: 10 });
+  await fails(/tiene cobros/, 'cambiar_estado_documento', { documento: last('crm_docs').id, estado: 'borrador' });
+  db.crm_doc_events.push({ id: 'ev2', doc_id: p.id, event_type: 'accepted', deleted_at: null });
+  await fails(/ya respondió/, 'cambiar_estado_documento', { documento: p.id, estado: 'borrador', confirmado: true });
 });
 await it('la guía para otras IA nombra cada herramienta, cada campo y cada valor', async () => {
   const guide = readFileSync(new URL('../../../docs/guia-ia-negocio.md', import.meta.url), 'utf8');

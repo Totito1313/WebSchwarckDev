@@ -8,7 +8,8 @@
 // - Se escribe con `negocio_conector_push`, que es `crm_sync_push` de las apps: Supabase numera al
 //   emitir (FAC-2026-0001) y no deja tocar lo que el cliente aceptó.
 // - Un lead cambia de etapa como `apply_stage` del escritorio y pasa a cliente como `lead_to_customer`.
-// Nunca cambia un documento emitido, ni lo anula, ni lo borra.
+// Un documento emitido no se cambia ni se borra: se anula, o vuelve a borrador si el dueño lo pide y
+// el cliente no lo ha aceptado ni rechazado.
 
 import { ALIVE, CURRENCIES, addDays, crmId, json, list as rowsOf, money, norm, nowIso, reply, round2, store, str, text, validDate } from './comun.ts';
 import { BLOCK_PROPS, bloques } from './bloques.ts';
@@ -93,6 +94,9 @@ export function snapshotCustomer(c: Row | null): Row {
   return { name: str(c?.name), company: str(c?.company), email: str(c?.email), phone: str(c?.phone), address, taxId: str(c?.taxId), website: str(c?.website) };
 }
 
+const snapshotPayment = (t: Row | null): Row | null =>
+  t ? { templateId: t.id, method: t.method, name: t.name || METHOD_NAMES[t.method || ''] || 'Otro', fields: (Array.isArray(t.fields) ? t.fields : []).map((f: Row) => ({ ...f })), link: str(t.link) } : null;
+
 export function newDoc(s: Row, templates: Row[], type: string, customer: Row | null, today: string): Row {
   const template = templates.find((t) => t.isDefault) || templates[0] || null;
   const autoTax = Boolean(s.autoTax) && (type === 'invoice' || type === 'quote');
@@ -118,9 +122,7 @@ export function newDoc(s: Row, templates: Row[], type: string, customer: Row | n
     tax: autoTax ? { label: str(s.taxLabel).trim() || 'IVA', rate: taxRate } : null,
     withholding: null,
     shipping: null,
-    payment: template
-      ? { templateId: template.id, method: template.method, name: template.name || METHOD_NAMES[template.method || ''] || 'Otro', fields: (Array.isArray(template.fields) ? template.fields : []).map((f: Row) => ({ ...f })), link: str(template.link) }
-      : null,
+    payment: snapshotPayment(template),
     notes: str(s.notes),
     sections: terms ? [{ id: crmId('sec'), title: 'Términos y condiciones', body: terms }] : [],
     payments: [],
@@ -171,6 +173,54 @@ export function applyTemplate(d: Row, t: Row): Row {
   if (Array.isArray(t.sections)) out.sections = fresh(t.sections, 'sec');
   if (t.style && typeof t.style === 'object') out.style = { ...t.style };
   return out;
+}
+
+// ── Copias y facturas (`duplicate`, `repeat_next_month` y `doc_to_invoice` del escritorio) ──
+
+/** Suma un mes; el día se queda en el último si no existe (31 → 30). */
+export function nextMonth(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  const last = new Date(Date.UTC(y, m + 1, 0, 12)).getUTCDate();
+  return new Date(Date.UTC(y, m, Math.min(d, last), 12)).toISOString().slice(0, 10);
+}
+const MONTH_NAMES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+/** «Mantenimiento de diciembre de 2026» → «… de enero de 2027», con su mayúscula. */
+export const nextMonthWords = (body: string): string =>
+  body.replace(new RegExp(`(?<![\\p{L}\\p{N}])(${MONTH_NAMES.join('|')})(?![\\p{L}\\p{N}])((?: de)? \\d{4}(?!\\d))?`, 'giu'), (_all, word: string, year: string | undefined) => {
+    const k = MONTH_NAMES.indexOf(word.toLowerCase());
+    const next = MONTH_NAMES[(k + 1) % 12];
+    const cased = word === word.toUpperCase() ? next.toUpperCase() : word[0] === word[0].toUpperCase() ? next[0].toUpperCase() + next.slice(1) : next;
+    return cased + (year ? (k === 11 ? year.replace(/\d{4}/, (y) => String(Number(y) + 1)) : year) : '');
+  });
+
+export function duplicateDoc(d: Row, s: Row, today: string): Row {
+  const { createdAt: _c, updatedAt: _u, shareToken: _t, sentAt: _s, pub: _p, origin: _o, originName: _n, ...rest } = structuredClone(d);
+  const out: Row = {
+    ...rest, id: crmId('doc'), number: '', status: 'draft', issueDate: today, payments: [], invoiceId: '', fromQuoteId: '', fromQuote: '', share: null,
+    ...(d.equiv ? { equiv: { ...d.equiv, date: d.equiv.date || d.issueDate || '' } } : {}),
+    items: rowsOf(d.items).map((i) => ({ ...i, id: crmId('itm') })),
+  };
+  if (d.type === 'invoice') out.dueDate = addDays(today, Number(s.dueDays) || 15);
+  if (SIGNABLE.includes(d.type)) out.validUntil = addDays(today, Number(s.quoteDays) || 15);
+  return out;
+}
+export function repeatDoc(d: Row, s: Row, today: string): Row {
+  const out = duplicateDoc(d, s, today);
+  out.issueDate = nextMonth(d.issueDate || today);
+  if (d.type === 'invoice') out.dueDate = d.dueDate ? nextMonth(d.dueDate) : addDays(out.issueDate, Number(s.dueDays) || 15);
+  if (SIGNABLE.includes(d.type)) out.validUntil = d.validUntil ? nextMonth(d.validUntil) : addDays(out.issueDate, Number(s.quoteDays) || 15);
+  out.items = out.items.map((i: Row) => ({ ...i, name: nextMonthWords(str(i.name)), description: nextMonthWords(str(i.description)) }));
+  out.notes = nextMonthWords(str(out.notes));
+  return out;
+}
+export function invoiceFrom(d: Row, s: Row, templates: Row[], today: string): Row {
+  const inv = duplicateDoc(d, s, today);
+  delete inv.blocks;
+  const template = templates.find((t) => t.isDefault) ?? null;
+  return {
+    ...inv, type: 'invoice', title: '', validUntil: '', dueDate: addDays(today, Number(s.dueDays) || 15), fromQuoteId: d.id, fromQuote: str(d.number), style: { ...(d.style ?? DEFAULT_STYLE), cover: str(s.style?.cover) || 'none' },
+    payment: d.payment ?? snapshotPayment(template),
+  };
 }
 
 // ── Recibos (`receiptForDoc` del teléfono) ──
@@ -341,6 +391,8 @@ const DOC_PROPS: Row = {
   proyecto: { type: 'string', description: 'El proyecto (id o nombre).' },
   espacio: { type: 'string', description: 'El espacio (su clave, su nombre o su id): lleva sus datos fiscales si el cliente factura con varias empresas.' },
 };
+/** Los estados que se ponen a mano (el menú de un documento en la app). */
+const NEW_STATUS: Record<string, string> = { borrador: 'draft', enviada: 'sent', aceptada: 'accepted', rechazada: 'declined', anulada: 'void' };
 const DOC_REF = { type: 'string', description: 'El documento: su id o su número (FAC-2026-0001).' };
 
 export const VENTAS_TOOLS: Tool[] = [
@@ -361,6 +413,9 @@ export const VENTAS_TOOLS: Tool[] = [
   { name: 'crear_documento', scopes: ['documentos:escribir'], description: 'Crea una factura, una cotización o una propuesta (con sus bloques) en borrador, con sus secciones, los datos del negocio, la forma de cobro por defecto y los mismos cálculos que las apps. Emitirla es aparte (emitir_documento), cuando el dueño lo pida.', inputSchema: { type: 'object', properties: { ...DOC_PROPS, plantilla: { type: 'string', description: 'Una plantilla guardada por el dueño (mira ver_biblioteca): pone sus líneas, bloques, secciones, notas y diseño. Lo demás que mandes va encima.' } }, required: ['tipo', 'cliente'], additionalProperties: false } },
   { name: 'editar_documento', scopes: ['documentos:escribir'], description: 'Cambia un documento que sigue en borrador: solo lo que mandes (las líneas, los bloques y las secciones, si llegan, sustituyen a todos los de antes). Uno emitido no se cambia.', inputSchema: { type: 'object', properties: { documento: DOC_REF, cambios: { type: 'object', properties: (({ tipo: _t, ...rest }) => rest)(DOC_PROPS), additionalProperties: false } }, required: ['documento', 'cambios'], additionalProperties: false } },
   { name: 'emitir_documento', scopes: ['documentos:emitir'], description: 'Emite un borrador cuando el dueño lo pide: Supabase le pone su número (FAC-2026-0001) y desde ahí no se cambia. No se lo envía al cliente.', inputSchema: { type: 'object', properties: { documento: DOC_REF }, required: ['documento'], additionalProperties: false } },
+  { name: 'cambiar_estado_documento', scopes: ['documentos:emitir'], description: 'Cambia el estado de un documento cuando el dueño lo pide: vuelve a borrador para corregirlo, o lo marca como enviado, aceptado, rechazado o anulado. No le avisa al cliente. Lo que el cliente aceptó o rechazó con su enlace no se cambia, y una factura con cobros no se anula ni vuelve a borrador.', inputSchema: { type: 'object', properties: { documento: DOC_REF, estado: { type: 'string', enum: Object.keys(NEW_STATUS) }, confirmado: { type: 'boolean', description: 'true si el dueño confirmó anularlo, o volver a borrador uno que el cliente ya abrió.' } }, required: ['documento', 'estado'], additionalProperties: false } },
+  { name: 'duplicar_documento', scopes: ['documentos:escribir'], description: 'Hace una copia en borrador, con la fecha de hoy y sin cobros ni enlace. Con mes_siguiente, la misma un mes después, con los meses escritos en las líneas y las notas al día.', inputSchema: { type: 'object', properties: { documento: DOC_REF, mes_siguiente: { type: 'boolean' } }, required: ['documento'], additionalProperties: false } },
+  { name: 'convertir_en_factura', scopes: ['documentos:escribir'], also: ['documentos:emitir'], description: 'Cuando el dueño lo pide, pasa una cotización o una propuesta a factura en borrador, con las mismas líneas, y la deja como aceptada. Emitir la factura es aparte.', inputSchema: { type: 'object', properties: { documento: DOC_REF }, required: ['documento'], additionalProperties: false } },
   {
     name: 'apuntar_cobro',
     scopes: ['cobros:escribir'],
@@ -606,6 +661,19 @@ export function ventas(ctx: Ctx) {
     [it.name, `${money(it.price, it.currency)}${it.unit ? ` / ${it.unit}` : ''}`, it.category, it.taxed ? 'con impuesto' : '', it.archived ? 'archivado' : ''].filter(Boolean).join(' · ') + ` · id ${it.id}`;
 
   // ── Documentos ──
+
+  const PREFIX: Record<string, string> = { invoice: 'FAC', quote: 'COT', proposal: 'PRO', receipt: 'REC' };
+  /** El siguiente número de su serie (`number_doc` de la app). Se mira en todos los documentos, también
+   *  en los borrados: la app numera los suyos y la cuenta de Supabase no los conoce. */
+  async function numbered(d: Row): Promise<Row> {
+    if (d.number) return d;
+    const series = `${PREFIX[d.type] ?? 'FAC'}-${(d.issueDate || ctx.today()).slice(0, 4)}`;
+    const [used, seq] = await Promise.all([ctx.rest('crm_docs', `?number=like.${series}-*&select=number&order=number.desc&limit=1000`), ctx.rest('crm_sequences', `?series=eq.${series}&select=last_num`)]);
+    const top = Math.max(0, Number(seq[0]?.last_num) || 0, ...used.map((x: Row) => Number(str(x.number).slice(series.length + 1)) || 0));
+    return { ...d, number: `${series}-${String(top + 1).padStart(4, '0')}` };
+  }
+  /** Lo que el cliente hizo con el enlace del documento: abrirlo, aceptarlo o rechazarlo. */
+  const clientEvents = async (id: string): Promise<string[]> => (await ctx.rest('crm_doc_events', `?doc_id=eq.${encodeURIComponent(id)}&${ALIVE}&select=event_type`)).map((e: Row) => e.event_type);
 
   const docLine = (d: Row, today: string) => {
     const t = docTotals(d);
@@ -1012,7 +1080,8 @@ export function ventas(ctx: Ctx) {
       }
       case 'editar_documento': {
         const prev = findDoc(await loadDocs(), args.documento);
-        if (prev.status !== 'draft' || prev.number) throw fail(`${prev.number || 'Ese documento'} ya está emitido: no se cambia.`);
+        // La app numera también los borradores: lo que cuenta es el estado.
+        if (prev.status !== 'draft') throw fail(`${prev.number || 'Ese documento'} ya está emitido: no se cambia. Si el dueño quiere corregirlo, pásalo antes a borrador con cambiar_estado_documento.`);
         if (prev.type === 'receipt') throw fail('Los recibos no se cambian.');
         const changes = args.cambios ?? {};
         if (!Object.keys(changes).length) throw fail('No mandaste ningún cambio.');
@@ -1028,10 +1097,53 @@ export function ventas(ctx: Ctx) {
         if (!str(prev.customer?.name) && !str(prev.customer?.company)) throw fail('Le falta el cliente: ponlo con editar_documento.');
         if (!items.some((i) => str(i.name).trim())) throw fail('Le falta al menos una línea con concepto.');
         if (prev.type === 'invoice' && !(docTotals(prev).total > 0)) throw fail('Una factura en 0 no se emite: revisa las líneas.');
-        const next = { ...prev, status: 'sent', updatedAt: nowIso() };
+        const next = await numbered({ ...prev, status: 'sent', updatedAt: nowIso() });
         const [res] = await push([upsert('crm_docs', next)]);
-        const number = res?.number || '';
+        const number = res?.number || next.number;
         return reply(`Emitido${number ? ` con el número ${number}` : ''}: ${docLine({ ...next, number }, today)}. No se le ha enviado al cliente.`);
+      }
+      case 'cambiar_estado_documento': {
+        if (!Object.prototype.hasOwnProperty.call(NEW_STATUS, String(args.estado))) throw fail(`El estado tiene que ser: ${Object.keys(NEW_STATUS).join(', ')}.`);
+        const to = NEW_STATUS[args.estado];
+        const prev = findDoc(await loadDocs(), args.documento);
+        if (prev.type === 'receipt') throw fail('Un recibo no cambia de estado.');
+        const signable = SIGNABLE.includes(prev.type);
+        if (!signable && ['accepted', 'declined'].includes(to)) throw fail('Aceptar o rechazar es de las cotizaciones y las propuestas.');
+        if (prev.status === to) return reply(`Ya estaba así: ${docLine(prev, today)}.`);
+        if (prev.status === 'draft') {
+          if (to === 'sent') throw fail('Un borrador se emite con emitir_documento.');
+          if (to !== 'void') throw fail('Sigue en borrador: emítelo antes con emitir_documento.');
+        }
+        if (['draft', 'void'].includes(to) && rowsOf(prev.payments).length) throw fail(`${prev.number || 'Esa factura'} tiene cobros apuntados: no se anula ni vuelve a borrador.`);
+        const events = await clientEvents(prev.id);
+        if (events.some((e) => ['accepted', 'declined'].includes(e))) throw fail(`El cliente ya respondió a ${prev.number || 'ese documento'} con su enlace: no se cambia. Para otra versión, usa duplicar_documento.`);
+        if (to === 'void' && args.confirmado !== true) throw fail('Para anularlo hace falta que el dueño lo confirme: entonces manda confirmado = true.');
+        if (to === 'draft' && events.includes('viewed') && args.confirmado !== true) throw fail('El cliente ya lo abrió y verá los cambios en el mismo enlace: si el dueño lo confirma, manda confirmado = true.');
+        const next = { ...prev, status: to, updatedAt: nowIso() };
+        await push([upsert('crm_docs', to === 'draft' ? next : await numbered(next))]);
+        return reply(`Cambiado: ${docLine(next, today)}.${to === 'draft' ? ' Ya se puede corregir; conserva su número.' : ''}${prev.share && ['draft', 'void'].includes(to) ? ' Su enlace sigue activo: se desactiva en la app, en Compartir.' : ''}`);
+      }
+      case 'duplicar_documento': {
+        const [docs, s] = await Promise.all([loadDocs(), settings()]);
+        const prev = findDoc(docs, args.documento);
+        if (prev.type === 'receipt') throw fail('Los recibos no se duplican.');
+        const copy: Row = { ...(args.mes_siguiente === true ? repeatDoc : duplicateDoc)(prev, s, today), ...origin(conn), createdAt: nowIso(), updatedAt: nowIso() };
+        await push([upsert('crm_docs', copy)]);
+        return reply(`Copia de ${prev.number || 'ese borrador'}: ${docLine(copy, today)}`);
+      }
+      case 'convertir_en_factura': {
+        const [docs, s, templates, spaces] = await Promise.all([loadDocs(), settings(), load('crm_paytemplates'), loadSpaces()]);
+        const prev = findDoc(docs, args.documento);
+        if (!SIGNABLE.includes(prev.type)) throw fail('Solo se convierten en factura las cotizaciones y las propuestas.');
+        const linked = docs.find((d) => prev.invoiceId && d.id === prev.invoiceId);
+        if (linked) throw fail(`Ya tiene su factura: ${docLine(linked, today)}`);
+        if (['void', 'declined'].includes(prev.status)) throw fail(`${prev.number || 'Ese documento'} está ${STATUS_NAME[prev.status]}: no se factura.`);
+        const sp = spaces.find((x) => prev.spaceId && x.id === prev.spaceId);
+        if (sp?.invoicing === false) throw fail(`${sp.key || sp.name} no factura desde la app: solo lleva tareas y horas.`);
+        const doc = await numbered({ ...prev, status: 'accepted', updatedAt: nowIso() });
+        const inv: Row = { ...invoiceFrom(doc, s, templates, today), ...origin(conn), createdAt: nowIso(), updatedAt: nowIso() };
+        await push([upsert('crm_docs', { ...doc, invoiceId: inv.id }), upsert('crm_docs', inv)]);
+        return reply(`${doc.number} queda aceptada. Factura en borrador: ${docLine(inv, today)}. Emitirla es aparte, cuando el dueño lo pida.`);
       }
       case 'apuntar_cobro': {
         const doc = findDoc(await loadDocs(), args.documento);
@@ -1059,7 +1171,7 @@ export function ventas(ctx: Ctx) {
         const ops: Row[] = [];
         let receipt: Row | null = null;
         if (args.recibo === true) {
-          receipt = receiptFor(doc, pay, round2(t.due - amount));
+          receipt = await numbered(receiptFor(doc, pay, round2(t.due - amount)));
           pay.receiptId = receipt.id;
           ops.push(upsert('crm_docs', receipt));
         }
@@ -1080,7 +1192,7 @@ export function ventas(ctx: Ctx) {
         let label = '';
         if (args.tipo === 'documento') {
           const d = findDoc(await loadDocs(), id);
-          if (d.status !== 'draft' || d.number) throw fail(`${d.number || 'Ese documento'} ya está emitido: no se borra.`);
+          if (d.status !== 'draft') throw fail(`${d.number || 'Ese documento'} ya está emitido: no se borra.`);
           id = d.id;
           label = `el borrador ${TYPE_NAME[d.type] ?? ''} de ${d.customer?.name || 'sin cliente'}`;
         } else {

@@ -435,6 +435,10 @@ Su foto se sube con `subir_archivo` y `para` en `servicio`.
 - `editar_documento`: `documento` y `cambios`. Solo mientras sigue en borrador.
 - `emitir_documento`: `documento`. Supabase le pone su número (`FAC-2026-0001`, `COT-…`, `PRO-…`) y desde ahí **no se cambia**. Hazlo solo cuando el dueño lo pida. No se lo envía al cliente: eso lo hace el dueño desde la app.
 
+- `cambiar_estado_documento`: `documento` y `estado` (`borrador`, `enviada`, `aceptada`, `rechazada` o `anulada`). Solo cuando el dueño lo pida. Volver a `borrador` deja corregirlo y conserva su número. Anular pide `confirmado`; volver a borrador uno que el cliente ya abrió, también. No se cambia lo que el cliente aceptó o rechazó, ni una factura con cobros.
+- `duplicar_documento`: `documento`. Una copia en borrador; con `mes_siguiente` en `true`, la del mes que viene.
+- `convertir_en_factura`: `documento`. De una cotización o una propuesta sale una factura en borrador, y ella queda aceptada. Pide también `documentos:emitir`.
+
 Los estados (`estado`) que puedes filtrar: `draft` (borrador), `sent` (enviada), `viewed` (vista), `accepted` (aceptada), `declined` (rechazada), `expired` (cotización vencida), `void` (anulada), `pending` (factura pendiente), `partial` (con un cobro), `paid` (pagada), `overdue` (vencida sin pagar) e `issued` (recibo).
 
 | Campo | Qué es |
